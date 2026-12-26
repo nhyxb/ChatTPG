@@ -1,0 +1,169 @@
+const $ = id => document.getElementById(id);
+const types = {
+  MOCK:['模拟回复','不调用外部服务。可以用它检查手机、服务端和消息流是否连通。','','M4 4h16v13H9l-5 4z M8 9h8m-8 4h4'],
+  WEBSOCKET:['WebSocket','建立连接后发送 JSON，按消息帧接收文本增量。','wss://example.org/ws','M3 8h17l-4-4m5 12H4l4 4'],
+  WEBHOOK:['Webhook','向接口发送一次 POST 请求，接收 JSON、纯文本或 SSE 流。','https://example.org/webhook','M12 8a3 3 0 1 0-.1 0M6 20a3 3 0 1 0-.1 0M18 20a3 3 0 1 0-.1 0M8 14l3-6m2 0 3 6m-7 3h6'],
+  HTTP_LONG_POLL:['HTTP 长轮询','提交消息后，使用请求编号和游标持续拉取回复。','https://example.org/poll','M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5M12 7v5l3 2'],
+  ASTRBOT:['AstrBot API','填写完整的 /api/v1/chat 地址、有 chat 权限的 OpenAPI 密钥和可用的模型 ID。当前只转发文本。','http://127.0.0.1:6185/api/v1/chat','M12 2v4M5 6h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V8q0-2 2-2M8 11v2m8-2v2m-6 3h4']
+};
+let credential = '', config, selected, state, current;
+function notice(text='', error=false) {
+  $('notice').hidden = !text;
+  $('notice').className = error ? 'error' : '';
+  $('notice').textContent = text;
+}
+function action(fn) {
+  return async event => {
+    event?.preventDefault();
+    notice();
+    try { await fn(); } catch(e) { notice(e.message,true); }
+  };
+}
+async function api(path, body, method='PUT') {
+  const headers = {'X-ChatTPG':'1'};
+  if (credential) headers.Authorization = `Bearer ${credential}`;
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`api/${path}`, {headers, method:body ? method : 'GET', body:JSON.stringify(body)});
+  if (response.status === 401) $('login').showModal();
+  if (!response.ok) throw Error((await response.json()).error || `HTTP ${response.status}`);
+  return response;
+}
+function element(tag, text, fn) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (fn) node.onclick = action(fn);
+  return node;
+}
+function page(setup) {
+  $('setup').hidden = !setup;
+  $('archive').hidden = setup;
+  $('connect').setAttribute('aria-current',setup);
+  $('history').setAttribute('aria-current',!setup);
+}
+function choose(type) {
+  selected = type;
+  const [title, hint, example] = types[type];
+  const saved = type === config.type;
+  const existing = saved && config.hasToken;
+  for (const option of $('types').children) option.setAttribute('aria-pressed', option.dataset.type === type);
+  $('protocol').textContent = title;
+  $('hint').textContent = hint;
+  $('remote').hidden = type === 'MOCK';
+  $('endpoint').required = type !== 'MOCK';
+  $('endpoint').placeholder = example;
+  $('endpoint').value = saved ? config.endpoint : '';
+  $('token').value = '';
+  $('token').placeholder = existing ? '留空保留原密钥，修改地址后需重新输入' : '按需填写，不含 Bearer 前缀';
+  $('model').value = saved ? config.model : '';
+  $('timeout').value = config.timeoutSeconds;
+  $('clearBox').hidden = !existing;
+  $('clear').checked = false;
+  $('save').textContent = saved ? '保存配置' : '保存并启用';
+  $('active').textContent = `已启用 ${types[config.type][0]}`;
+  $('testHint').textContent = `通过已保存的${types[config.type][0]}发送，测试内容不加入会话记录。`;
+  $('reply').hidden = true;
+}
+for (const [type,[name,,,path]] of Object.entries(types)) {
+  const option = element('button',name,()=>choose(type));
+  option.dataset.type = type;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  const icon = document.createElementNS(svg.namespaceURI,'path');
+  icon.setAttribute('d',path); svg.append(icon); option.prepend(svg);
+  $('types').append(option);
+}
+async function setup() {
+  config = await (await api('config')).json();
+  choose(config.type);
+  page(true);
+}
+$('connect').onclick = action(setup);
+$('access').onclick = () => $('login').showModal();
+$('close').onclick = () => { $('secret').value = ''; $('login').close(); };
+$('auth').onsubmit = action(async () => {
+  credential = $('secret').value;
+  $('close').click();
+  await setup();
+});
+$('reset').onclick = action(setup);
+$('config').onsubmit = action(async () => {
+  const body = {type:selected,endpoint:$('endpoint').value.trim(),model:$('model').value.trim(),timeoutSeconds:Number($('timeout').value)};
+  if ($('clear').checked) body.token = '';
+  else if ($('token').value) body.token = $('token').value;
+  config = await (await api('config',body)).json();
+  choose(config.type);
+  notice('配置已保存。下一条消息将使用当前接入方式。');
+});
+$('test').onsubmit = action(async () => {
+  $('send').disabled = true;
+  $('reply').hidden = false;
+  $('reply').textContent = '正在等待回复…';
+  try {
+    const response = await api('chat',{prompt:$('prompt').value, conversation_id:`test-${Date.now()}`, message_id:`msg-${Date.now()}`},'POST');
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '', text = '';
+    while (true) {
+      const {value,done} = await reader.read();
+      if (done) throw Error('回复中断');
+      const lines = (buffer + value).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.error) throw Error(event.error);
+        if (event.done) return;
+        text += event.delta;
+        $('reply').textContent = text;
+      }
+    }
+  } catch(e) { $('reply').textContent = e.message; }
+  finally { $('send').disabled = false; }
+});
+async function download(a) {
+  if (a.uri === 'missing') throw Error('该文件尚未上传');
+  const link = element('a','');
+  link.href = URL.createObjectURL(await (await api(`files/${a.uri.slice(5)}`)).blob());
+  link.download = a.name;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+async function change(id, patch) {
+  const conversations = state.conversations.flatMap(c => c.id !== id ? [c] : patch ? [{...c,...patch}] : []);
+  await api('state',{...state,conversations});
+  await history();
+  notice('已保存，客户端将在下次同步时更新。');
+}
+function draw() {
+  const q = $('filter').value.toLowerCase();
+  const list = state.conversations.filter(c => c.title.toLowerCase().includes(q) || c.messages.some(m=>m.content.toLowerCase().includes(q)))
+    .sort((a,b)=>b.pinned-a.pinned || b.updatedAt-a.updatedAt);
+  const c = list.find(x=>x.id===current) || list[0];
+  $('threads').replaceChildren(); $('messages').replaceChildren(); $('meta').replaceChildren();
+  if (!c) {
+    $('meta').append(element('h2',q ? '没有匹配的会话' : '还没有同步记录'),element('p',q ? '试试其他关键词。' : '在手机上发送消息，待同步完成后刷新记录。'));
+    return;
+  }
+  current = c.id;
+  for (const item of list) {
+    const row = element('button',(item.pinned ? '置顶 · ' : '')+item.title,()=>{current=item.id;draw();});
+    row.setAttribute('aria-pressed',item===c); $('threads').append(row);
+  }
+  const tools = element('div',''); tools.className='actions';
+  tools.append(element('button',c.pinned?'取消置顶':'置顶',()=>change(c.id,{pinned:!c.pinned})),
+    element('button','重命名',()=>{const title=window.prompt('会话标题',c.title)?.trim(); if(title) return change(c.id,{title});}),
+    element('button','删除',()=>{if(confirm('将从服务端和所有同步设备删除此会话，确定继续？')) return change(c.id,null);}));
+  $('meta').append(element('h2',c.title),element('p',`${new Date(c.updatedAt).toLocaleString()} 更新，共 ${c.messages.length} 条消息`),tools);
+  for (const m of c.messages) {
+    const block = element('section','');
+    block.append(element('b',m.role==='USER'?'我':'ChatTPG'),document.createTextNode(m.content || m.errorMessage || ''));
+    for (const a of m.attachments) block.append(element('button',`下载 ${a.name}`,()=>download(a)));
+    $('messages').append(block);
+  }
+}
+async function history() {
+  state = await (await api('state')).json();
+  page(false); draw();
+}
+$('filter').oninput = draw;
+$('history').onclick = $('refresh').onclick = action(history);
+await action(setup)();

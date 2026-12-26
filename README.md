@@ -1,0 +1,231 @@
+# ChatTPG
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)](https://developer.android.com/)
+[![Node.js](https://img.shields.io/badge/node.js-%E2%89%A522.13-339933.svg)](https://nodejs.org/)
+
+参考 ChatGPT Android 客户端界面制作的原生聊天应用，配一个单用户共享服务端。手机通过一个编译期固定的 HTTPS 地址同步数据并接收流式回复；切换上游模型服务只需在 WebUI 里操作，无须重新编译手机应用。
+
+| 首页 | Markdown 渲染 | 代码高亮与表格 |
+| --- | --- | --- |
+| ![首页](docs/screenshots/home.png) | ![Markdown 渲染](docs/screenshots/markdown_top.png) | ![代码高亮与表格](docs/screenshots/markdown.png) |
+
+## 功能
+
+### Android 客户端
+
+- **对话**：流式回复、思考态动效、停止生成、重新生成、点赞点踩、系统 TTS 朗读，长按消息可复制、朗读或重新生成。
+- **Markdown**：自研解析与渲染，支持标题、强调、列表与任务列表、引用、表格横向滚动、代码块语法高亮与一键复制。
+- **附件**：相册多选、拍照、文件与内置示例图片。消息内多图横滑，全屏查看器支持缩放、翻页、分享与保存；Markdown 文件可切换渲染预览与原文。
+- **会话管理**：侧栏新建、搜索、重命名、置顶、分享和删除，从左缘滑出。
+- **设置**：深色 / 浅色 / 跟随系统、字号、回车发送、触感反馈、朗读音色与语速、个人资料等，支持关键词搜索。
+- **离线可用**：本机保留完整副本，断网时的修改在恢复连接后自动合并。
+
+### 服务端
+
+- **多设备同步**：会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的用量，在连接同一服务端的设备间共享。
+- **五种上游**：模拟回复、WebSocket、Webhook（同步响应或 SSE）、HTTP 长轮询、AstrBot OpenAPI。
+- **WebUI**：切换上游、保存密钥、发送测试消息、查看会话记录。
+- **轻量依赖**：Node.js 内置 SQLite 存储，附件按 SHA-256 去重，运行时只依赖 `ws`。
+- **令牌鉴权**：客户端令牌与管理令牌分离；仅本机回环访问时可不设令牌。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    Phone[Android 客户端] -- "HTTPS：同步、上传附件、流式聊天" --> Server[ChatTPG 服务端<br>Node.js + SQLite]
+    Server -- "按配置的协议转发" --> Upstream[上游模型服务]
+    Admin[浏览器 WebUI] -- "管理令牌" --> Server
+```
+
+客户端只认识一个服务端地址。所有上游协议、地址和密钥都保存在服务端，手机上只有客户端令牌。
+
+| 目录 | 内容 |
+| --- | --- |
+| `app/` | Android 客户端，Kotlin + Jetpack Compose |
+| `app/src/main/java/com/chatgpt/chattpg/data/` | 数据模型、本地存储、服务端同步与三方合并 |
+| `app/src/main/java/com/chatgpt/chattpg/transport/` | 服务端传输与本地模拟传输 |
+| `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`settings`、`components`（Markdown、附件）、`navigation` |
+| `server/` | Node.js 服务端：`main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`web/`（WebUI） |
+| `server/PROTOCOLS.md` | 五种上游的请求与响应约定 |
+| `docs/screenshots/` | README 截图 |
+
+| | 技术 |
+| --- | --- |
+| 客户端 | Kotlin 2.0.21、Jetpack Compose BOM 2024.12.01（Material 3）、Coroutines 1.9.0、kotlinx.serialization 1.7.3、OkHttp 4.12.0、Coil 2.7.0 |
+| 构建 | AGP 8.9.1、Gradle 8.11.1、JDK 21；minSdk 26，compileSdk / targetSdk 35 |
+| 服务端 | Node.js 22.13 或更新版本（内置 `node:sqlite`）、`ws` 8 |
+
+## 快速开始
+
+### 方式一：USB 连接电脑试用
+
+不需要域名和令牌。服务端跑在电脑上，通过 ADB 反向端口映射让手机访问。
+
+```bash
+# 1. 启动服务端。默认只监听 127.0.0.1:8787，无需令牌
+npm --prefix server ci --ignore-scripts
+npm --prefix server start
+
+# 2. 把手机的 127.0.0.1:8787 转发到电脑
+adb reverse tcp:8787 tcp:8787
+
+# 3. 构建并安装默认 APK。服务端地址为 http://127.0.0.1:8787，不含令牌
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+在电脑浏览器打开 [ChatTPG WebUI](http://127.0.0.1:8787/)，先用默认的模拟回复检查链路。Windows 下请使用 `npm.cmd` 和 `gradlew.bat`。断开 USB 后反向映射失效，重新连接需再执行一次 `adb reverse`。
+
+### 方式二：部署到自己的服务器
+
+**1. 在服务器上设置环境变量。** 请在部署环境设置，勿把真实凭据写入仓库。
+
+| 变量 | 含义 |
+| --- | --- |
+| `HOST`、`PORT` | 默认 `127.0.0.1`、`8787`。非回环地址强制要求两种不同的令牌。 |
+| `CHATTPG_DATA` | 默认 `server/data`。SQLite 数据库、会话、附件和上游密钥都在这里，请限制文件权限。 |
+| `CHATTPG_CLIENT_TOKEN` | 客户端令牌，服务端与构建环境必须一致。可读取、修改和删除整个共享空间的数据，并发起聊天请求。 |
+| `CHATTPG_ADMIN_TOKEN` | 管理令牌，仅服务端和管理员使用。在 WebUI 的「管理令牌」输入，页面刷新后需重输。 |
+
+```bash
+export HOST=127.0.0.1 PORT=8787
+export CHATTPG_DATA=/var/lib/chattpg
+export CHATTPG_CLIENT_TOKEN='<随机生成>' CHATTPG_ADMIN_TOKEN='<另一随机值>'
+npm --prefix server ci --ignore-scripts
+npm --prefix server start
+```
+
+对外服务请按下文[部署到公网](#部署到公网)放在 HTTPS 域名下。
+
+**2. 构建指向该地址的 APK。** 需要 JDK 21 和 Android SDK 35，SDK 路径由 `local.properties` 或 `ANDROID_HOME` 提供。
+
+```bash
+export JAVA_HOME='<JDK 21 目录>'
+export CHATTPG_SERVER_URL=https://chat.example.org
+export CHATTPG_CLIENT_TOKEN='<与服务端一致的客户端令牌>'
+./gradlew :app:assembleDebug
+```
+
+把示例域名换成实际地址，不加 `/api`。产物为 `app/build/outputs/apk/debug/app-debug.apk`。更换服务端地址或客户端令牌后需要重新构建。手机端「设置 → 服务端同步」只显示状态并提供立即同步。旧版保存在手机上的上游地址与令牌不会迁往新服务端。
+
+### 接入真实上游
+
+在 WebUI 点击「管理令牌」输入管理令牌，进入「上游接入」，选择协议，填写可信的完整接口地址、可选的模型标识和密钥，保存后发送测试消息。测试消息不会写入聊天历史。切换地址或协议时要重新填写密钥，服务端只保留一套生效的上游配置。
+
+AstrBot 使用 `/api/v1/chat`，例如 `http://127.0.0.1:6185/api/v1/chat`。这里的回环地址指运行本服务的主机。在 AstrBot 的「设置 → OpenAPI」创建仅带 `chat` 权限的 API Key，输入原始密钥和对应提供商支持的模型 ID。通用上游只收到文件元数据及 `blob:` 引用，AstrBot 只收到文本，附件原件不会自动转交第三方解析。各协议的请求与响应约定见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
+
+## 服务端
+
+### 配置
+
+| 类型 | 说明 |
+| --- | --- |
+| `MOCK` | 不访问网络。分段返回带「【模拟回复】」标识的固定文本，用于验证链路。 |
+| `WEBSOCKET` | 每次请求建立独立连接，发送一条 JSON，按消息帧接收文本增量。 |
+| `WEBHOOK` | POST 一次，接收同步 JSON、纯文本或 SSE 流。 |
+| `HTTP_LONG_POLL` | 首次 POST 后按请求编号和游标持续拉取。 |
+| `ASTRBOT` | AstrBot 官方 OpenAPI，只转发文本。 |
+
+`timeoutSeconds` 为单个请求的总时限，范围 5 到 300 秒。没有收到任何文本、网络或协议出错时直接报错，不自动重试或回退到模拟模式。
+
+### HTTP 接口
+
+所有 `/api` 请求都必须带请求头 `X-ChatTPG: 1`，否则返回 403。服务端不开放 CORS。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/`、`/app.js`、`/style.css` | 无 | WebUI 静态页面 |
+| GET / PUT | `/api/config` | 管理 | 读取上游配置（不返回密钥）或保存 |
+| GET | `/api/state?since=版本号` | 客户端或管理 | 返回整份 JSON 快照；版本未变时返回 204 |
+| PUT | `/api/state` | 客户端或管理 | 条件写入整份快照，版本过期返回 409 |
+| POST | `/api/chat` | 客户端或管理 | 以 NDJSON 流返回回复 |
+| HEAD / GET / PUT | `/api/files/<SHA-256>` | 客户端或管理 | 按 SHA-256 去重存储的附件 |
+
+聊天接口每行输出 `{"delta":"文本"}`，以 `{"done":true}` 或 `{"error":"说明"}` 结束：
+
+```bash
+curl -N https://chat.example.org/api/chat \
+  -H 'X-ChatTPG: 1' -H "Authorization: Bearer $CHATTPG_CLIENT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"conversation_id":"c1","message_id":"m1","prompt":"你好","model":"","system_instruction":"","history":[],"attachments":[]}'
+```
+
+请求体上限：配置 1 MiB，聊天 8 MiB，状态快照和单个附件各 64 MiB。
+
+### 部署到公网
+
+推荐继续监听回环地址，由反向代理终止 TLS。代理需要保留 `Authorization` 和 `X-ChatTPG` 请求头，关闭响应缓冲以保证流式回复逐段到达，放行 64 MiB 请求体，并为流式请求设置足够长的超时。经内网穿透或其他方式暴露到公网时，同样必须设置两种令牌。
+
+Caddy 的最小配置：
+
+```caddyfile
+chat.example.org {
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1
+    }
+}
+```
+
+systemd 单元示例，令牌写在仅 root 可读的 `/etc/chattpg.env` 中：
+
+```ini
+[Unit]
+Description=ChatTPG server
+After=network.target
+
+[Service]
+User=chattpg
+EnvironmentFile=/etc/chattpg.env
+ExecStart=/usr/bin/node /opt/chattpg/main.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## 数据与同步
+
+- 所有连接同一服务端的设备共享会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的每日用量。没有多用户隔离。初次启动会合并旧版已有会话，新安装不会自动填入示例数据。手机保留离线副本。草稿、尚未发送的文件、设备临时缓存与未完成的生成状态留在本机。
+- 客户端在启动、修改和回复结束时同步。聊天视图模型存活时约每 10 秒检查一次版本，失败约 5 秒后重试。进程退出后下次启动继续。断网时本地修改会保留，失败的对话请求需手动重试，以免重复调用上游。
+- `GET /api/state?since=版本号` 在没有变化时返回 204。变更使用整份 JSON 快照和条件写入，版本过期返回 409。客户端按上次同步副本、当前副本、服务端副本合并。会话与消息按 ID 合并，同一记录的删除优先，独立追加会保留。同一设置同时修改时本次提交的本机改动优先。WebUI 发生冲突时刷新记录后重试。
+- 单个文件和整份会话 JSON 各限 64 MiB。附件按 SHA-256 去重，经 `/api/files/摘要` 独立上传和下载。超过限制或本地已丢失且无备份的附件只记录元数据。删除会话会同步到其他客户端，服务端移除不再引用的原件。本机文件和已有备份不会被远程擦除。
+- SQLite 默认路径为 `server/data/chattpg.sqlite`。备份时停止服务后复制整个数据目录，或用 SQLite 在线备份工具。运行期间只复制主文件可能漏掉 WAL 数据。建议定期备份，尤其在批量删除、切换部署或升级前。
+
+## 安全须知
+
+- 客户端令牌编译在 APK 里，可以被提取，等同整个共享空间的读写权限。只向可信设备分发。
+- 管理令牌和上游密钥不得放入 APK。上游密钥保存在 SQLite 中，接口只返回是否已设置。
+- 无令牌模式仅适用于可信环境：服务端只接受来自本机回环地址的请求，而本机进程可以访问全部数据。
+- 请勿把密钥放在 URL 查询参数中。HTTP 和 WebSocket 上游都拒绝重定向，只填写可信的上游地址，生产环境使用 HTTPS / WSS。
+
+## 开发与验证
+
+```bash
+npm --prefix server test          # 服务端本地仿真测试，不需要真实密钥
+./gradlew :app:testDebugUnitTest  # 客户端 JVM 测试，默认跳过外部联调
+```
+
+需要完整联调时，另开终端启动只监听本机的内存测试库，再带参数运行客户端测试：
+
+```bash
+node server/fixture.mjs
+./gradlew :app:testDebugUnitTest -PCHATTPG_SERVER_URL=http://127.0.0.1:18787 -PCHATTPG_CLIENT_TOKEN=fixture-phone --rerun-tasks
+```
+
+联调使用两个独立临时目录，覆盖带鉴权的流式聊天、附件上传、恢复、重启后合并和删除。测试完成后关闭测试库，交付时使用正常部署参数重新构建 APK。
+
+## 已知限制
+
+- 单用户设计，没有多用户隔离，所有设备共享同一份数据。
+- 语音模式是界面演示，未接入语音识别；通知、声音、震动等开关只保存偏好。
+- 内置示例会话的 ID 是随机生成的。两台设备各自恢复过示例再同步，会保留两份标题相同的示例，需要手动删除其中一份。
+- 附件只在本机与服务端之间同步，不会转交给上游解析。
+
+## 许可证
+
+[MIT](LICENSE)
+
+## 声明
+
+本项目是非官方的个人项目，与 OpenAI 没有关联。「ChatGPT」及相关名称、标识归 OpenAI 所有，本项目仅为学习与个人使用而参考其界面风格。

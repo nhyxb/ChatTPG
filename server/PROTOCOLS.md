@@ -1,0 +1,83 @@
+# 服务端到上游的协议
+
+`upstream.mjs` 导出 `async function* complete(config, request, signal)`，每次产出一个非空的文本增量。调用者按顺序直接拼接，不加分隔符。没有收到任何文本、网络或协议出错时抛异常，不自动重试或回退到模拟模式。运行环境为 Node.js ≥ 22.13 和 `ws` 8；在 `server` 目录用 `node --test upstream.test.mjs` 跑本地仿真测试，不需要真实密钥。
+
+- `config`：`type`、`endpoint`（完整接口 URL，不会自动补路径）、`token`（只填原始值）、`model`（非空时覆盖请求模型）、`timeoutSeconds`（整个请求的秒数，包括握手、读取、轮询和等待）。
+- `request`：`conversation_id`、`message_id`、`prompt`、`model`、`system_instruction`、`history: [{role, content}]`、`attachments: [{name, mimeType, uri}]`。
+- `signal`：调用方的 `AbortSignal`。取消抛 `AbortError`，超时抛 `TimeoutError`。中断只保证本端停止读取和断开连接，不能保证上游停止后台任务。错误不透传响应体、关闭原因、URL、密钥或请求内容。
+- HTTP 和 WebSocket 都拒绝重定向。只填写可信的上游地址，生产环境使用 HTTPS/WSS，勿把凭据放在 URL 中。普通 HTTP 响应和单条 WebSocket 消息上限为 4 MiB，SSE 按事件限制缓冲。
+
+## AstrBot 官方 OpenAPI（`ASTRBOT`）
+
+**配置示例：** `http://127.0.0.1:6185/api/v1/chat`。这里的回环地址指运行本服务的主机。在 AstrBot WebUI「设置 → OpenAPI」创建仅带 `chat` 权限的 API Key，令牌栏填 `abk_…`，不是管理端密码或登录令牌。使用 `Authorization: Bearer <token>`，官方也支持 `X-API-Key`，本适配器只发前者。不要填 `/v1/chat/completions`，也不要把本服务的入站地址填在此处。
+
+官方文档称 HTTP API 从 **v4.18.0** 起提供。本实现按 **v4.30.5** 的文档、OpenAPI 描述和服务源码核对，未承诺所有较早版本具有相同字段。可在部署环境查看 `/api/v1/docs` 或 `/api/v1/openapi.json`。
+
+向配置地址 POST JSON，示意如下：
+
+```json
+{
+  "username": "client_0123456789abcdef01234567",
+  "session_id": "conversation-42",
+  "message": "你好",
+  "selected_model": "model-id",
+  "flags": {"enable_streaming": true, "enable_reasoning": false}
+}
+```
+
+- API Key 模式需要 `username`。适配器将 `conversation_id` 的 SHA-256 前 24 位十六进制加 `client_` 前缀作为稳定的非管理员用户名；`session_id` 为原 `conversation_id`。同一会话复用 AstrBot 的上下文，换会话时用户名也会变化。调用方需保证会话 ID 唯一且有访问控制；已有其他 owner 的同名会话可能被拒绝。
+- `selected_model` 取配置覆盖值或请求模型，两者都为空则省略。要使用 AstrBot 当前提供商支持的模型 ID，客户端内置模型标识未必可用。提供商、人格和历史由 AstrBot 管理，不在 `message` 中拼接系统提示或重放本地历史。
+- 当前仅转发文本。服务端的 `blob:` 文件引用仅供同步，不能用作 AstrBot 的 `attachment_id`。纯附件请求会报错；带文本时仅发送文本。若需原生附件，官方流程为另用 `file` 权限向 `/api/v1/file` 上传，再引用取得的 `attachment_id`。
+- 成功响应为 `text/event-stream`。提取 `{"type":"plain","data":"你好"}` 的字符串 `data`，过滤推理、工具调用/结果、统计与其他非正文事件。`complete` 可能携带已经发送过的汇总文本，不重复输出，也不作为整个请求结束。`type: end` 结束，`type: error` 抛错；缺少结束标记的提前断流按失败处理。
+
+官方依据（固定版本）：[中文接入文档](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/docs/zh/dev/openapi.md) · [ChatRequest 与权限](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/openspec/openapi-v1.yaml) · [身份与会话校验](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/dashboard/services/open_api_service.py) · [SSE 封装](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/dashboard/services/chat_service.py) · [正文和结束事件](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/platform/sources/webchat/webchat_event.py)。
+
+## 通用适配器
+
+下列三种协议沿用项目原有 Android 传输字段约定，并非任意厂商的通用聊天 API。配置了令牌时，同时发送 `Authorization: Bearer <token>` 和 `X-API-Key: <token>`。请求为同一个 JSON 对象：
+
+```json
+{
+  "conversation_id": "c1", "session_id": "c1", "message_id": "m1",
+  "model": "model-id", "prompt": "你好", "message": "你好", "stream": true,
+  "system_instruction": "", "history": [{"role": "user", "content": "上一条消息"}],
+  "attachments": [{"name": "a.txt", "mimeType": "text/plain", "uri": "blob:<sha256>"}]
+}
+```
+
+`session_id` 复用 `conversation_id`，`message` 复用 `prompt`。`history` 最多取末 20 条；附件仅传元数据，不传文件内容。
+
+正文可放在 `delta`、`delta.content`、`content`、`text`、`reply`、`data.content`、`data.reply`、`choices[0].delta.content` 或 `choices[0].message.content`。每条按增量解释，不做全量快照去重。`[DONE]`、`done: true`、非空 `finish_reason`（含首个 choice）或 `type` 为 `done`、`message_end`、`end` 表示结束。终帧的正文仍会输出。`error` 字段或错误事件触发失败。
+
+### `WEBSOCKET`
+
+地址使用 `ws://` 或 `wss://`。每次建立独立连接，握手成功后发送一次 JSON 文本消息。上游每条文本消息为一个 JSON 对象、原始增量或 `[DONE]`，支持单个 `data: ` 前缀。正常关闭也表示结束，异常关闭或二进制消息报错。
+
+### `WEBHOOK`
+
+向 `http://` 或 `https://` 地址 POST JSON。支持同步 JSON、纯文本和 `Content-Type: text/event-stream` 的 SSE。SSE 事件用空行分隔，支持注释心跳和多行 `data:`。例如：
+
+```text
+data: {"delta":"你"}
+
+data: {"delta":"好"}
+
+data: [DONE]
+
+```
+
+普通 Webhook 也可用响应体正常结束表示完成。不接收异步回调。
+
+### `HTTP_LONG_POLL`
+
+第一次向原 URL POST。若立即返回正文且没有 `request_id`、`cursor` 或 `done: false`，视为同步完成。否则向同一 URL 添加或替换 `poll=true`，保留其他查询参数，继续 POST 原请求体并附上最新的字符串 `request_id`、`cursor`。后续响应为 JSON，省略某个标识时沿用前值。首次查询立即发出，后续间隔 600 ms，直到终帧、取消或总超时。例如依次返回：
+
+```json
+{"request_id":"job1","cursor":"0","delta":"你"}
+{"cursor":"1","delta":"好"}
+{"done":true}
+```
+
+## `MOCK`
+
+不访问网络，不使用密钥。分段返回带「【模拟回复】」标识的固定文本，仅用于验证本地链路。

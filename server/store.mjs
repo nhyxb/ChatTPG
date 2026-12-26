@@ -1,0 +1,114 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+
+export function requireValue(condition, message, status = 400) {
+  if (!condition) throw Object.assign(new Error(message), { status });
+}
+
+const string = value => typeof value === 'string';
+const object = value => value && typeof value === 'object' && !Array.isArray(value);
+const list = xs => Array.isArray(xs) && xs.every(object);
+const unique = xs => list(xs) && xs.every(x => string(x.id) && x.id.length > 0)
+  && new Set(xs.map(x => x.id)).size === xs.length;
+const flag = x => typeof x === 'boolean';
+const integer = x => Number.isSafeInteger(x) && x >= 0;
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function validateSettings(s) {
+  if (s === null) return;
+  requireValue(object(s) && !('transport' in s), '设置中不得包含连接信息');
+  const fields = {
+    themeMode: v => ['DARK','LIGHT','SYSTEM'].includes(v),
+    fontScale: Number.isFinite, selectedModel: string, voiceName: string,
+    voiceSpeed: Number.isFinite, voicePitch: Number.isFinite,
+    persona: v => object(v) && Object.entries(v).every(([k, x]) =>
+      ['nickname','occupation','personality','customInstructions'].includes(k) ? string(x)
+        : ['enableMemory','referenceHistory'].includes(k) && flag(x))
+  };
+  const switches = ['enterToSend','hapticFeedback','autoScrollStream','showReasoning',
+    'notificationsEnabled','soundEnabled','vibrateEnabled','autoSpeakReplies',
+    'wellBeingReminder','trainingOptOut','improveModel'];
+  for (const [k,v] of Object.entries(s)) {
+    requireValue(Object.hasOwn(fields,k) ? fields[k](v) : switches.includes(k) && flag(v), '设置字段无效');
+  }
+}
+
+export class Store {
+  constructor(path) {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, revision INTEGER, state TEXT);
+      INSERT OR IGNORE INTO workspace VALUES(1, 0, '{"conversations":[],"settings":null,"usage":{}}');
+      CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, data TEXT);
+      CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, content BLOB, uploaded INTEGER);`);
+  }
+  config() {
+    const row = this.db.prepare('SELECT data FROM config WHERE id=1').get();
+    return row ? JSON.parse(row.data) : {type:'MOCK', endpoint:'', token:'', model:'', timeoutSeconds:90};
+  }
+  publicConfig() {
+    const {token, ...config} = this.config();
+    return {...config, hasToken: Boolean(token)};
+  }
+  configure({type, endpoint = '', token, model = '', timeoutSeconds = 90}) {
+    requireValue(['MOCK','WEBSOCKET','WEBHOOK','HTTP_LONG_POLL','ASTRBOT'].includes(type), '未知协议');
+    requireValue(string(endpoint) && string(model) && integer(timeoutSeconds) && timeoutSeconds >= 5 && timeoutSeconds <= 300, '超时范围为 5 到 300 秒');
+    if (type === 'MOCK') endpoint = '';
+    else {
+      const url = URL.parse(endpoint);
+      const protocols = type === 'WEBSOCKET' ? ['ws:','wss:'] : ['http:','https:'];
+      requireValue(url && protocols.includes(url.protocol) && !url.username && !url.password && !url.hash, '请检查上游地址及协议');
+    }
+    const old = this.config();
+    if (token === undefined) token = old.type === type && old.endpoint === endpoint ? old.token : '';
+    requireValue(string(token) && !/[\r\n]/.test(token), '密钥格式错误');
+    const data = JSON.stringify({type, endpoint, token: type === 'MOCK' ? '' : token, model, timeoutSeconds});
+    this.db.prepare('INSERT OR REPLACE INTO config VALUES(1, ?)').run(data);
+    return this.publicConfig();
+  }
+  revision() { return this.db.prepare('SELECT revision FROM workspace WHERE id=1').get().revision; }
+  read() {
+    const {revision, state} = this.db.prepare('SELECT revision,state FROM workspace WHERE id=1').get();
+    return {revision, ...JSON.parse(state)};
+  }
+  save({revision, conversations, settings, usage = {}}) {
+    requireValue(integer(revision) && revision === this.revision(), '数据已更新，请刷新后重试', 409);
+    validateSettings(settings);
+    requireValue(object(usage) && Object.entries(usage).every(([k,v]) => /^\d{4}-\d{2}-\d{2}:[a-f0-9-]{36}$/.test(k) && integer(v) && v <= 2147483647), '用量无效');
+    requireValue(unique(conversations), '会话列表无效');
+    const refs = new Set();
+    for (const c of conversations) {
+      requireValue(string(c.title) && integer(c.updatedAt) && flag(c.archived) && flag(c.pinned) && unique(c.messages), '会话格式错误');
+      for (const m of c.messages) {
+        requireValue(['USER','ASSISTANT'].includes(m.role) && string(m.content) && integer(m.createdAt)
+          && ['DONE','ERROR','STOPPED'].includes(m.status) && list(m.attachments)
+          && [m.reasoning,m.modelLabel,m.errorMessage].every(x => x == null || string(x))
+          && (m.feedback === undefined || [-1,0,1].includes(m.feedback)), '消息格式错误');
+        for (const a of m.attachments) {
+          requireValue([a.id,a.name,a.uri,a.mimeType,a.caption].every(string) && ['IMAGE','FILE'].includes(a.kind)
+            && integer(a.sizeBytes) && (a.uri === 'missing' || /^blob:[a-f0-9]{64}$/.test(a.uri)), '附件格式错误');
+          if (a.uri !== 'missing') refs.add(a.uri.slice(5));
+        }
+      }
+    }
+    for (const id of refs) requireValue(this.hasBlob(id), '请先上传附件', 422);
+    const state = JSON.stringify({conversations, settings, usage});
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = this.db.prepare('UPDATE workspace SET revision=revision+1, state=? WHERE id=1 AND revision=?').run(state,revision);
+      requireValue(result.changes === 1, '数据已更新，请刷新后重试', 409);
+      // Keep uncommitted uploads for one day. Remove formerly referenced files on deletion.
+      this.db.prepare(`DELETE FROM blobs WHERE uploaded < ? AND id NOT IN (SELECT value FROM json_each(?))`)
+        .run(Date.now() - 86400000, JSON.stringify([...refs]));
+      this.db.prepare('UPDATE blobs SET uploaded=0 WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...refs]));
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    return {revision: revision + 1};
+  }
+  hasBlob(id) { return Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE id=?').get(id)); }
+  blob(id) { return this.db.prepare('SELECT content FROM blobs WHERE id=?').get(id)?.content; }
+  putBlob(id, bytes) {
+    requireValue(hash(bytes) === id, '附件摘要不匹配');
+    this.db.prepare('INSERT OR IGNORE INTO blobs VALUES(?,?,?)').run(id, bytes, Date.now());
+  }
+}

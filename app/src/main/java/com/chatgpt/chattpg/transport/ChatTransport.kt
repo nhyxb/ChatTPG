@@ -1,0 +1,47 @@
+package com.chatgpt.chattpg.transport
+
+import com.chatgpt.chattpg.data.model.Attachment
+import com.chatgpt.chattpg.data.model.ChatMessage
+import com.chatgpt.chattpg.data.model.TransportConfig
+import com.chatgpt.chattpg.data.model.TransportType
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * 独立消息传输层协议。
+ *
+ * UI 与 ViewModel 只依赖 [ChatTransport] 接口和 [StreamEvent] 事件流，不感知底层使用
+ * 模拟数据、WebSocket、Webhook、HTTP 长轮询还是 AstrBot API。取消 Flow 收集（或取消协程）
+ * 即等价于停止本次流式生成。
+ */
+data class CompletionRequest(
+    val conversationId: String,
+    val messageId: String,
+    val model: String,
+    val prompt: String,
+    val history: List<ChatMessage>,
+    val attachments: List<Attachment> = emptyList(),
+    val systemInstruction: String = "",
+    val config: TransportConfig = TransportConfig()
+)
+
+sealed interface StreamEvent {
+    data class Thinking(val hint: String = "正在思考") : StreamEvent
+    data class ReasoningDelta(val delta: String) : StreamEvent
+    data class TextDelta(val delta: String) : StreamEvent
+    data class AttachmentProduced(val attachment: Attachment) : StreamEvent
+    data class Completed(val finishReason: String = "stop") : StreamEvent
+    data class Failed(val message: String, val retryable: Boolean = true) : StreamEvent
+}
+
+data class TransportStatus(
+    val connected: Boolean,
+    val label: String,
+    val detail: String
+)
+
+interface ChatTransport {
+    val type: TransportType
+    fun streamCompletion(request: CompletionRequest): Flow<StreamEvent>
+    suspend fun cancel(conversationId: String, messageId: String) = Unit
+    suspend fun checkStatus(config: TransportConfig): TransportStatus
+}

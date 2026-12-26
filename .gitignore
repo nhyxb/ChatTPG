@@ -1,0 +1,21 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/.android-build/
+/captures/
+.externalNativeBuild/
+.cxx/
+/server/node_modules/
+/server/data/
+/server/.env
+/.kotlin/
+
+# 本地开发记录与工具状态，不公开
+/MEMORY.md
+/AGENTS.md
+/.claude/
+/.video_agent/

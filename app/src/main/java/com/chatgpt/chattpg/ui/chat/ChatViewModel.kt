@@ -1,0 +1,660 @@
+package com.chatgpt.chattpg.ui.chat
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.chatgpt.chattpg.data.ConversationStore
+import com.chatgpt.chattpg.data.SampleMedia
+import com.chatgpt.chattpg.data.SettingsStore
+import com.chatgpt.chattpg.data.model.AppSettings
+import com.chatgpt.chattpg.data.model.BuiltInModels
+import com.chatgpt.chattpg.data.model.Attachment
+import com.chatgpt.chattpg.data.model.AttachmentKind
+import com.chatgpt.chattpg.data.model.ChatMessage
+import com.chatgpt.chattpg.data.model.Conversation
+import com.chatgpt.chattpg.data.model.MessageRole
+import com.chatgpt.chattpg.data.model.MessageStatus
+import com.chatgpt.chattpg.data.ServerSync
+import com.chatgpt.chattpg.data.SyncState
+import com.chatgpt.chattpg.data.mergeState
+import com.chatgpt.chattpg.transport.CompletionRequest
+import com.chatgpt.chattpg.transport.StreamEvent
+import com.chatgpt.chattpg.transport.ChatTransport
+import com.chatgpt.chattpg.transport.MockChatTransport
+import com.chatgpt.chattpg.transport.ServerTransport
+import com.chatgpt.chattpg.transport.TransportStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+data class ChatUiState(
+    val isReady: Boolean = false,
+    val conversations: List<Conversation> = emptyList(),
+    val activeConversationId: String? = null,
+    val settings: AppSettings = AppSettings(),
+    val composerText: String = "",
+    val pendingAttachments: List<Attachment> = emptyList(),
+    val importingCount: Int = 0,
+    val usageCountToday: Int = 0,
+    val transportTesting: Boolean = false,
+    val transportStatus: TransportStatus? = null
+) {
+    val activeConversation: Conversation?
+        get() = activeConversationId?.let { id -> conversations.firstOrNull { it.id == id } }
+
+    val activeMessages: List<ChatMessage>
+        get() = activeConversation?.messages.orEmpty()
+
+    val activeStreamingMessage: ChatMessage?
+        get() = activeConversation?.messages?.lastOrNull {
+            it.role == MessageRole.ASSISTANT && (it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING)
+        }
+
+    val isGeneratingInActive: Boolean get() = activeStreamingMessage != null
+
+    val sortedConversations: List<Conversation>
+        get() = conversations
+            .filter { !it.archived }
+            .sortedWith(compareByDescending<Conversation> { it.pinned }.thenByDescending { it.updatedAt })
+}
+
+class ChatViewModel(application: Application) : AndroidViewModel(application) {
+    private val settingsStore = SettingsStore(application)
+    private val conversationStore = ConversationStore(application)
+    private val server: ChatTransport = ServerTransport()
+    private val sync = ServerSync(application.filesDir)
+    private val syncRequests = Channel<Unit>(Channel.CONFLATED)
+    private var syncedUsage = emptyMap<String,Int>()
+
+    private val _uiState = MutableStateFlow(ChatUiState(settings = settingsStore.load(), usageCountToday = settingsStore.todayUsageCount()))
+    val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    private val _snackbarEvents = Channel<String>(Channel.BUFFERED)
+    val snackbarEvents = _snackbarEvents.receiveAsFlow()
+
+    /** key = "${conversationId}:${messageId}" */
+    private val streamJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    init {
+        viewModelScope.launch {
+            val list = try { conversationStore.load() } catch (e: Exception) {
+                _snackbarEvents.send("本机会话文件无法读取，已暂停同步以保护历史记录")
+                return@launch
+            }
+            _uiState.update { it.copy(conversations = list, isReady = true) }
+            while (isActive) {
+                val status = try {
+                    synchronize()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val reason = when (e.message) {
+                        "HTTP 401" -> "客户端令牌无效，请检查编译配置"
+                        "HTTP 409" -> "其他设备刚刚更新，正在重新合并"
+                        "HTTP 413" -> "同步数据超过服务端限制"
+                        else -> "已保留本机数据，稍后自动重试"
+                    }
+                    TransportStatus(false, "待同步", reason)
+                }
+                _uiState.update { it.copy(transportTesting = false, transportStatus = status) }
+                withTimeoutOrNull(if (status.connected) 10000L else 5000L) { syncRequests.receive() }
+            }
+        }
+    }
+
+    private suspend fun synchronize(): TransportStatus {
+        val start = _uiState.value
+        val key = "${settingsStore.today()}:${settingsStore.deviceId}"
+        val snapshot = SyncState(conversations = start.conversations.map { c ->
+            c.copy(messages = c.messages.filter { it.status != MessageStatus.STREAMING && it.status != MessageStatus.THINKING })
+        }, settings = start.settings, usage = mapOf(key to settingsStore.todayUsageCount()))
+        val result = sync.exchange(snapshot)
+        syncedUsage = result.local.usage
+        // Rebase changes made while the network was busy, including live reply placeholders.
+        _uiState.update { current ->
+            val merged = mergeState(snapshot, snapshot.copy(conversations = current.conversations, settings = current.settings), result.local)
+            current.copy(conversations = merged.conversations, settings = merged.settings ?: current.settings,
+                activeConversationId = current.activeConversationId?.takeIf { id -> merged.conversations.any { it.id == id } },
+                usageCountToday = totalUsage())
+        }
+        val applied = _uiState.value
+        if (applied.settings != start.settings) settingsStore.save(applied.settings)
+        if (applied.conversations != start.conversations) conversationStore.save(applied.conversations)
+        sync.acknowledge(result.wire)
+        return if (result.missing) TransportStatus(false, "部分附件未同步", "文件已丢失或单个文件超过 64 MiB，其他数据已同步")
+            else TransportStatus(true, "已同步", "服务端版本 ${result.wire.revision}，每 10 秒检查更新")
+    }
+
+    private fun totalUsage(): Int {
+        val today = settingsStore.today()
+        return settingsStore.todayUsageCount() + syncedUsage.filterKeys {
+            it.startsWith("$today:") && it != "$today:${settingsStore.deviceId}"
+        }.values.sum()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        streamJobs.values.forEach { it.cancel() }
+        streamJobs.clear()
+    }
+
+    fun setComposerText(text: String) {
+        _uiState.update { it.copy(composerText = text) }
+    }
+
+    fun updateSettings(newSettings: AppSettings) {
+        settingsStore.save(newSettings)
+        _uiState.update { it.copy(settings = newSettings) }
+        syncRequests.trySend(Unit)
+    }
+
+    fun selectConversation(id: String?) {
+        _uiState.update { it.copy(activeConversationId = id, pendingAttachments = emptyList()) }
+    }
+
+    fun newChat() {
+        _uiState.update { it.copy(activeConversationId = null, composerText = "", pendingAttachments = emptyList()) }
+    }
+
+    private fun deriveTitle(prompt: String, attachments: List<Attachment>): String {
+        if (prompt.isNotBlank()) {
+            val firstLine = prompt.lineSequence().firstOrNull().orEmpty().trim()
+            return if (firstLine.length > 18) firstLine.take(18) + "…" else firstLine
+        }
+        return if (attachments.any { it.kind == AttachmentKind.IMAGE }) "图片讨论" else "附件对话"
+    }
+
+    fun sendCurrent(overrideText: String? = null, overrideAttachments: List<Attachment>? = null) {
+        val state = _uiState.value
+        val prompt = (overrideText ?: state.composerText).trim()
+        val attachments = overrideAttachments ?: state.pendingAttachments
+        if (prompt.isEmpty() && attachments.isEmpty()) return
+
+        // 如果当前会话正在流式输出，先停止当前回复再发送（与 ChatTPG 行为一致）
+        state.activeStreamingMessage?.let { stopGenerating(state.activeConversationId) }
+
+        val convId = state.activeConversationId ?: UUID.randomUUID().toString()
+        val userMsgId = UUID.randomUUID().toString()
+        val assistantMsgId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+
+        val userMsg = ChatMessage(
+            id = userMsgId,
+            role = MessageRole.USER,
+            content = prompt,
+            attachments = attachments,
+            status = MessageStatus.DONE,
+            createdAt = now
+        )
+        val assistantMsg = ChatMessage(
+            id = assistantMsgId,
+            role = MessageRole.ASSISTANT,
+            content = "",
+            status = MessageStatus.THINKING,
+            createdAt = now + 1,
+            modelLabel = state.settings.selectedModel
+        )
+
+        if (overrideText == null) {
+            _uiState.update { it.copy(composerText = "", pendingAttachments = emptyList()) }
+        }
+
+        _uiState.update { current ->
+            val list = current.conversations.toMutableList()
+            val idx = list.indexOfFirst { it.id == convId }
+            if (idx >= 0) {
+                list[idx] = list[idx].copy(
+                    messages = list[idx].messages + userMsg + assistantMsg,
+                    updatedAt = now,
+                    archived = false
+                )
+            } else {
+                list.add(
+                    0,
+                    Conversation(
+                        id = convId,
+                        title = deriveTitle(prompt, attachments),
+                        messages = listOf(userMsg, assistantMsg),
+                        updatedAt = now
+                    )
+                )
+            }
+            current.copy(conversations = list, activeConversationId = convId)
+        }
+
+        settingsStore.incrementUsage()
+        _uiState.update { it.copy(usageCountToday = totalUsage()) }
+        persistAsync()
+        launchAssistantStream(convId, assistantMsgId)
+    }
+
+    fun stopGenerating(conversationId: String? = _uiState.value.activeConversationId) {
+        val convId = conversationId ?: return
+        val activeMsg = _uiState.value.conversations.firstOrNull { it.id == convId }?.messages
+            ?.lastOrNull { it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING } ?: return
+        val key = "$convId:${activeMsg.id}"
+        streamJobs.remove(key)?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.map { conv ->
+                    if (conv.id != convId) conv else conv.copy(
+                        messages = conv.messages.map { msg ->
+                            if (msg.id == activeMsg.id) {
+                                if (msg.content.isBlank() && msg.attachments.isEmpty()) msg.copy(status = MessageStatus.STOPPED, content = "*已停止生成*")
+                                else msg.copy(status = MessageStatus.STOPPED)
+                            } else msg
+                        }.filter { !(it.id == activeMsg.id && it.content.isEmpty()) }
+                    )
+                }
+            )
+        }
+        viewModelScope.launch {
+            persistNow()
+        }
+    }
+
+    private fun launchAssistantStream(convId: String, assistantMsgId: String, mock: Boolean = false) {
+        val jobKey = "$convId:$assistantMsgId"
+        streamJobs.remove(jobKey)?.cancel()
+
+        val job = viewModelScope.launch(Dispatchers.Default) {
+            val conv = _uiState.value.conversations.firstOrNull { it.id == convId }
+            val assistantIndex = conv?.messages?.indexOfFirst { it.id == assistantMsgId } ?: -1
+            if (conv == null || assistantIndex <= 0) return@launch
+            val assistantMsg = conv.messages[assistantIndex]
+            val userMsg = conv.messages[assistantIndex - 1]
+            val priorHistory = conv.messages.subList(0, assistantIndex - 1)
+
+            val settings = _uiState.value.settings
+            val systemInstruction = buildString {
+                if (settings.persona.nickname.isNotBlank()) append("昵称：${settings.persona.nickname}\n")
+                if (settings.persona.occupation.isNotBlank()) append("职业：${settings.persona.occupation}\n")
+                when (settings.persona.personality) {
+                    "witty" -> append("风格：幽默风趣\n")
+                    "concise" -> append("风格：简洁干练\n")
+                    "empathetic" -> append("风格：温暖共情\n")
+                }
+                if (settings.persona.customInstructions.isNotBlank()) append("自定义指令：${settings.persona.customInstructions}\n")
+            }
+
+            val request = CompletionRequest(
+                conversationId = convId,
+                messageId = assistantMsgId,
+                model = BuiltInModels.firstOrNull { it.name == settings.selectedModel }?.id ?: settings.selectedModel,
+                prompt = userMsg.content,
+                history = if (settings.persona.referenceHistory) priorHistory else emptyList(),
+                attachments = userMsg.attachments,
+                systemInstruction = systemInstruction
+            )
+
+            val textBuilder = StringBuilder(assistantMsg.content)
+            val reasoningBuilder = StringBuilder(assistantMsg.reasoning)
+            val producedAttachments = assistantMsg.attachments.toMutableList()
+            var dirty = false
+            var lastFlush = System.currentTimeMillis()
+
+            fun flush(force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastFlush < 36L) return
+                lastFlush = now
+                dirty = false
+                val snapshotText = textBuilder.toString()
+                val snapshotReason = reasoningBuilder.toString()
+                val snapshotAtt = producedAttachments.toList()
+                _uiState.update { state ->
+                    state.copy(
+                        conversations = state.conversations.map { c ->
+                            if (c.id != convId) c else c.copy(
+                                messages = c.messages.map { m ->
+                                    if (m.id != assistantMsgId) m else m.copy(
+                                        content = snapshotText,
+                                        reasoning = snapshotReason,
+                                        attachments = snapshotAtt
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+
+            try {
+                val transport = if (mock) MockChatTransport() else server
+                val payload = if (mock) request else request.copy(attachments = sync.prepare(request.attachments))
+                transport.streamCompletion(payload).collect { event ->
+                    when (event) {
+                        is StreamEvent.Thinking -> {
+                            updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.THINKING) }
+                        }
+                        is StreamEvent.ReasoningDelta -> {
+                            if (settings.showReasoning) reasoningBuilder.append(event.delta)
+                            flush(force = true)
+                        }
+                        is StreamEvent.TextDelta -> {
+                            if (_uiState.value.conversations.firstOrNull { it.id == convId }
+                                    ?.messages?.firstOrNull { it.id == assistantMsgId }?.status == MessageStatus.THINKING
+                            ) {
+                                updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.STREAMING) }
+                            }
+                            textBuilder.append(event.delta)
+                            dirty = true
+                            flush(force = false)
+                        }
+                        is StreamEvent.AttachmentProduced -> {
+                            producedAttachments.add(event.attachment)
+                            flush(force = true)
+                        }
+                        is StreamEvent.Completed -> {
+                            flush(force = true)
+                            updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.DONE) }
+                        }
+                        is StreamEvent.Failed -> {
+                            flush(force = true)
+                            updateMessage(convId, assistantMsgId) {
+                                it.copy(
+                                    status = MessageStatus.ERROR,
+                                    errorMessage = event.message,
+                                    content = it.content
+                                )
+                            }
+                        }
+                    }
+                }
+                // 流结束后兜底：若没有任何事件到达（例如空流）
+                updateMessage(convId, assistantMsgId) {
+                    if (it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING) {
+                        if (it.content.isBlank() && it.status != MessageStatus.ERROR) it.copy(status = MessageStatus.DONE, content = it.content.ifBlank { "（本次回复为空）" })
+                        else it.copy(status = MessageStatus.DONE)
+                    } else it
+                }
+                persistNow()
+            } catch (ce: CancellationException) {
+                // 用户主动停止由 stopGenerating 处理状态；协程取消时不重复写入
+                throw ce
+            } catch (e: Exception) {
+                flush(force = true)
+                updateMessage(convId, assistantMsgId) {
+                    it.copy(status = MessageStatus.ERROR, errorMessage = e.message ?: "网络请求失败")
+                }
+                persistNow()
+            } finally {
+                streamJobs.remove(jobKey)
+            }
+        }
+        streamJobs[jobKey] = job
+    }
+
+    private suspend fun persistNow() {
+        conversationStore.save(_uiState.value.conversations)
+        syncRequests.trySend(Unit)
+    }
+
+    private fun persistAsync() {
+        viewModelScope.launch { persistNow() }
+    }
+
+    private fun updateMessage(convId: String, messageId: String, transform: (ChatMessage) -> ChatMessage) {
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.map { conv ->
+                    if (conv.id != convId) conv else conv.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = conv.messages.map { m -> if (m.id == messageId) transform(m) else m }
+                    )
+                }
+            )
+        }
+    }
+
+    fun regenerate(messageId: String, mock: Boolean = false) {
+        val conv = _uiState.value.activeConversation ?: return
+        stopGenerating(conv.id)
+        val idx = conv.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0) return
+        val target = conv.messages[idx]
+        val userIdx = if (target.role == MessageRole.USER) idx else {
+            (idx downTo 0).firstOrNull { conv.messages[it].role == MessageRole.USER } ?: return
+        }
+        val assistantMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = MessageRole.ASSISTANT,
+            content = "",
+            status = MessageStatus.THINKING,
+            modelLabel = _uiState.value.settings.selectedModel
+        )
+        val kept = conv.messages.subList(0, userIdx + 1)
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.map { c ->
+                    if (c.id != conv.id) c else c.copy(messages = kept + assistantMsg, updatedAt = System.currentTimeMillis())
+                }
+            )
+        }
+        launchAssistantStream(conv.id, assistantMsg.id, mock)
+        persistAsync()
+    }
+
+    fun editAndResend(userMessageId: String, newText: String) {
+        val conv = _uiState.value.activeConversation ?: return
+        if (newText.isBlank()) return
+        stopGenerating(conv.id)
+        val idx = conv.messages.indexOfFirst { it.id == userMessageId && it.role == MessageRole.USER }
+        if (idx < 0) return
+        val assistantMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = MessageRole.ASSISTANT,
+            content = "",
+            status = MessageStatus.THINKING,
+            modelLabel = _uiState.value.settings.selectedModel
+        )
+        val editedUser = conv.messages[idx].copy(content = newText.trim())
+        val kept = conv.messages.subList(0, idx) + editedUser
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.map { c ->
+                    if (c.id != conv.id) c else c.copy(messages = kept + assistantMsg, updatedAt = System.currentTimeMillis())
+                }
+            )
+        }
+        launchAssistantStream(conv.id, assistantMsg.id)
+        persistAsync()
+    }
+
+    fun deleteMessage(messageId: String) {
+        val convId = _uiState.value.activeConversationId ?: return
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.map { c ->
+                    if (c.id != convId) c else c.copy(messages = c.messages.filterNot { it.id == messageId })
+                }
+            )
+        }
+        persistAsync()
+    }
+
+    fun setFeedback(messageId: String, value: Int) {
+        val convId = _uiState.value.activeConversationId ?: return
+        updateMessage(convId, messageId) { msg ->
+            msg.copy(feedback = if (msg.feedback == value) 0 else value)
+        }
+        persistAsync()
+    }
+
+    fun renameConversation(id: String, newTitle: String) {
+        if (newTitle.isBlank()) return
+        _uiState.update { state ->
+            state.copy(conversations = state.conversations.map { if (it.id == id) it.copy(title = newTitle.trim()) else it })
+        }
+        persistAsync()
+    }
+
+    fun togglePinConversation(id: String) {
+        _uiState.update { state ->
+            state.copy(conversations = state.conversations.map { if (it.id == id) it.copy(pinned = !it.pinned) else it })
+        }
+        persistAsync()
+    }
+
+    fun deleteConversation(id: String) {
+        val removed = _uiState.value.conversations.firstOrNull { it.id == id } ?: return
+        stopGenerating(id)
+        _uiState.update { state ->
+            state.copy(
+                conversations = state.conversations.filterNot { it.id == id },
+                activeConversationId = if (state.activeConversationId == id) null else state.activeConversationId
+            )
+        }
+        persistAsync()
+        viewModelScope.launch {
+            _snackbarEvents.send("已删除「${removed.title.take(10)}」")
+        }
+    }
+
+    fun clearAllHistory() {
+        streamJobs.values.forEach { it.cancel() }
+        _uiState.update { it.copy(conversations = emptyList(), activeConversationId = null) }
+        viewModelScope.launch {
+            persistNow()
+            _snackbarEvents.send("历史会话已清空")
+        }
+    }
+
+    fun restoreSampleConversations() {
+        viewModelScope.launch {
+            _snackbarEvents.send("正在恢复示例会话…")
+            val seeded = conversationStore.samples()
+            _uiState.update { state ->
+                val titles = state.conversations.map { it.title }.toSet()
+                state.copy(conversations = state.conversations + seeded.filterNot { it.title in titles })
+            }
+            persistNow()
+            _snackbarEvents.send("已恢复示例历史会话")
+        }
+    }
+
+    fun importImageUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(importingCount = it.importingCount + uris.size) }
+            val imported = mutableListOf<Attachment>()
+            for (u in uris) {
+                SampleMedia.importUri(context, u, AttachmentKind.IMAGE)?.let { imported.add(it) }
+            }
+            _uiState.update {
+                it.copy(
+                    importingCount = (it.importingCount - uris.size).coerceAtLeast(0),
+                    pendingAttachments = (it.pendingAttachments + imported).distinctBy { a -> a.uri }
+                )
+            }
+            if (imported.size < uris.size) {
+                _snackbarEvents.send("部分图片导入失败，请重试")
+            }
+        }
+    }
+
+    fun importFileUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(importingCount = it.importingCount + uris.size) }
+            val imported = mutableListOf<Attachment>()
+            for (u in uris) {
+                SampleMedia.importUri(context, u, AttachmentKind.FILE)?.let { imported.add(it) }
+            }
+            _uiState.update {
+                it.copy(
+                    importingCount = (it.importingCount - uris.size).coerceAtLeast(0),
+                    pendingAttachments = (it.pendingAttachments + imported).distinctBy { a -> a.uri }
+                )
+            }
+        }
+    }
+
+    fun addSampleImageAttachments() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val samples = SampleMedia.ensureSampleImages()
+            withContext(Dispatchers.Main) {
+                _uiState.update { state ->
+                    val merged = (state.pendingAttachments + samples).distinctBy { it.uri }
+                    state.copy(pendingAttachments = merged)
+                }
+            }
+        }
+    }
+
+    fun addSampleFileAttachments() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val samples = SampleMedia.ensureSampleFiles()
+            withContext(Dispatchers.Main) {
+                _uiState.update { state ->
+                    val merged = (state.pendingAttachments + samples).distinctBy { it.uri }
+                    state.copy(pendingAttachments = merged)
+                }
+            }
+        }
+    }
+
+    fun addSingleSampleImage(index: Int = 0) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val samples = SampleMedia.ensureSampleImages()
+            val chosen = samples.getOrElse(index) { samples.first() }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(pendingAttachments = (it.pendingAttachments + chosen).distinctBy { a -> a.uri }) }
+            }
+        }
+    }
+
+    fun addCapturedBitmap(context: Context, bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = File(context.filesDir, "attachments/camera_${System.currentTimeMillis()}.png").apply {
+                parentFile?.mkdirs()
+            }
+            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            val att = Attachment(
+                id = UUID.randomUUID().toString(),
+                kind = AttachmentKind.IMAGE,
+                uri = Uri.fromFile(file).toString(),
+                name = "拍摄照片_${System.currentTimeMillis() % 10000}.jpg",
+                mimeType = "image/jpeg",
+                sizeBytes = file.length()
+            )
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(pendingAttachments = it.pendingAttachments + att) }
+            }
+        }
+    }
+
+    fun removePendingAttachment(id: String) {
+        _uiState.update { state -> state.copy(pendingAttachments = state.pendingAttachments.filterNot { it.id == id }) }
+    }
+
+    fun syncNow() {
+        _uiState.update { it.copy(transportTesting = true) }
+        syncRequests.trySend(Unit)
+    }
+
+    fun formatConversationForShare(conv: Conversation): String {
+        val sb = StringBuilder("# ${conv.title}\n\n")
+        conv.messages.forEach { m ->
+            if (m.content.isNotBlank()) {
+                sb.append(if (m.role == MessageRole.USER) "**我**：" else "**ChatTPG**：").append(m.content).append("\n\n")
+            }
+        }
+        return sb.toString()
+    }
+}
