@@ -52,7 +52,8 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
 - `selfId` 是 1 到 12 位的正整数，同一 AstrBot 实例上的不同机器人应使用不同 ID。握手发送 `X-Self-ID`、`X-Client-Role: Universal`，配置令牌时使用 `Authorization: Bearer <token>`。服务端维持共享连接，每 15 秒发心跳，断线后自动重连，已发出的消息不会重放。
 - 每个 `conversation_id` 对应一个随机生成的虚拟用户 ID。映射保存在 SQLite，重启服务后继续生效。不同会话可并发，同一会话一次只能等待一条请求。切换自 OpenAPI 时，AstrBot 会从新的私聊上下文开始。
 - 只发送当前 `prompt` 的文本消息段。模型、人格、历史和插件由 AstrBot 管理。不会传入本地历史、系统提示或附件，纯附件请求会报错。收到非文本内容时显示「[非文本消息]」。
-- 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。请留出足够的总超时，并将分段等待设得略长于 AstrBot 的分段间隔。过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
+- 使用 AstrBot 内置 Agent 联网搜索时，在对应配置的 `provider_settings` 中开启 `buffer_intermediate_messages`，关闭 `streaming_response`、`show_tool_use_status` 和 `show_tool_call_result`，并关闭平台分段回复。这样会在本轮结束时合并过渡语和最终答案，避免把“我查一下”当成完整回复。普通聊天可以沿用原来的 `replyWaitMs`，工具执行时间计入 `timeoutSeconds`。
+- 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。如果插件单独发送多条消息，过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
 - 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。
 
 可在 WebUI 发送 `/sid` 核对身份。若连接在线却无回复，检查 AstrBot 的唤醒前缀、白名单和适配器配置。WebUI 测试消息不写入 ChatTPG 聊天记录，但可能保存在 AstrBot。协议参考 [反向 WebSocket](https://github.com/botuniverse/onebot-11/blob/master/communication/ws-reverse.md)、[私聊消息事件](https://github.com/botuniverse/onebot-11/blob/master/event/message.md) 和 [OneBot 公共 API](https://github.com/botuniverse/onebot-11/blob/master/api/public.md)。
