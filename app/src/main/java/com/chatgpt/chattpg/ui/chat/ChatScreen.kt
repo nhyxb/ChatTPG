@@ -7,15 +7,14 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -52,6 +50,8 @@ import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.reveal
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -90,7 +90,7 @@ fun ChatScreen(
     // 新消息发出或流式增量时，若用户在底部附近则自动贴底（不打断用户向上翻阅）
     val lastMsgLen = messages.lastOrNull()?.content?.length ?: 0
     val lastMsgAttCount = messages.lastOrNull()?.attachments?.size ?: 0
-    LaunchedEffect(state.activeMessages.size) {
+    LaunchedEffect(messages.size) {
         if (!isEmpty && isNearBottom) listState.animateScrollToItem(0)
     }
     LaunchedEffect(lastMsgLen, lastMsgAttCount) {
@@ -108,6 +108,7 @@ fun ChatScreen(
         // 中部内容区：键盘弹出时自动收缩，保证问候与输入框均不被遮挡
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (isEmpty) {
+                GreetingBackdrop(compact = WindowInsets.isImeVisible, modifier = Modifier.matchParentSize())
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -117,19 +118,21 @@ fun ChatScreen(
                 ) {
                     Text(
                         text = MockContent.weekdayGreeting(),
+                        modifier = Modifier.reveal(lift = 16.dp),
                         color = colors.textPrimary,
-                        fontSize = 29.sp,
+                        fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
+                        letterSpacing = 0.sp,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "今天想聊些什么？",
+                        modifier = Modifier.reveal(delay = 55),
                         color = colors.textSecondary,
-                        fontSize = 26.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Normal,
-                        letterSpacing = 0.5.sp,
+                        letterSpacing = 0.sp,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -157,7 +160,6 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(colors.card)
-                                    .border(1.dp, colors.border, RoundedCornerShape(50))
                                     .pressBounce { vm.sendCurrent(overrideText = chip) }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
@@ -210,8 +212,7 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(colors.composer)
-                            .border(1.dp, colors.border, CircleShape)
+                            .background(colors.selection)
                             .pressBounce {
                                 scope.launch { listState.animateScrollToItem(0) }
                             },
@@ -220,7 +221,7 @@ fun ChatScreen(
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "回到底部",
-                            tint = colors.textPrimary,
+                            tint = colors.accent,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -228,8 +229,13 @@ fun ChatScreen(
             }
         }
 
+        val pendingAttachments = state.pendingAttachments
         ComposerSection(
-            state = state,
+            text = state.composerText,
+            isGenerating = state.isGeneratingInActive,
+            pendingAttachments = pendingAttachments,
+            importingCount = state.importingCount,
+            enterToSend = state.settings.enterToSend,
             onTextChange = vm::setComposerText,
             onSend = { vm.sendCurrent() },
             onStop = { vm.stopGenerating() },
@@ -238,7 +244,7 @@ fun ChatScreen(
             onRemoveAttachment = vm::removePendingAttachment,
             onPreviewAttachment = { att ->
                 if (att.kind == com.chatgpt.chattpg.data.model.AttachmentKind.IMAGE) {
-                    val imgs = state.pendingAttachments.filter { it.kind == com.chatgpt.chattpg.data.model.AttachmentKind.IMAGE }
+                    val imgs = pendingAttachments.filter { it.kind == com.chatgpt.chattpg.data.model.AttachmentKind.IMAGE }
                     onImageViewer(imgs, imgs.indexOfFirst { it.id == att.id }.coerceAtLeast(0))
                 } else {
                     onPreviewFile(att)
@@ -249,4 +255,3 @@ fun ChatScreen(
         )
     }
 }
-

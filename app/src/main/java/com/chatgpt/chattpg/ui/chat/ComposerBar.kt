@@ -3,6 +3,7 @@ package com.chatgpt.chattpg.ui.chat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,7 +11,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,10 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -55,13 +56,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.ui.components.ComposerAttachmentTray
+import com.chatgpt.chattpg.ui.components.floatingField
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.icons.micOutlineIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 @Composable
 fun ComposerSection(
-    state: ChatUiState,
+    text: String,
+    isGenerating: Boolean,
+    pendingAttachments: List<Attachment>,
+    importingCount: Int,
+    enterToSend: Boolean,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -76,18 +82,16 @@ fun ComposerSection(
     val colors = LocalChatColors.current
     val keyboard = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
-    val text = state.composerText
-    val isGenerating = state.isGeneratingInActive
-    val canSend = text.isNotBlank() || state.pendingAttachments.isNotEmpty()
+    val canSend = text.isNotBlank() || pendingAttachments.isNotEmpty()
 
     val cornerRadius by animateDpAsState(
-        targetValue = if (text.length > 38 || text.contains("\n") || state.pendingAttachments.isNotEmpty()) 28.dp else 31.dp,
+        targetValue = if (text.length > 38 || text.contains("\n") || pendingAttachments.isNotEmpty()) 28.dp else 31.dp,
         animationSpec = tween(170),
         label = "composerCorner"
     )
     val plusRotation by animateFloatAsState(
         targetValue = if (isAttachSheetOpen) 45f else 0f,
-        animationSpec = tween(190),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
         label = "plusRotation"
     )
 
@@ -97,8 +101,8 @@ fun ComposerSection(
             .padding(horizontal = 20.dp)
     ) {
         ComposerAttachmentTray(
-            attachments = state.pendingAttachments,
-            importingCount = state.importingCount,
+            attachments = pendingAttachments,
+            importingCount = importingCount,
             onRemove = onRemoveAttachment,
             onPreview = onPreviewAttachment
         )
@@ -108,9 +112,7 @@ fun ComposerSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 62.dp)
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(colors.composer)
-                .border(1.dp, colors.border, RoundedCornerShape(cornerRadius))
+                .floatingField(isFocused, RoundedCornerShape(cornerRadius))
                 .pressBounce(pressedScale = 1f) {
                     if (!isFocused) focusRequester.requestFocus()
                     keyboard?.show()
@@ -123,16 +125,18 @@ fun ComposerSection(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .pressBounce(onClick = onPlusClick),
+                    .pressBounce(onClick = onPlusClick)
+                    .padding(6.dp)
+                    .background(colors.selection, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "添加附件或工具",
-                    tint = colors.textPrimary,
+                    tint = colors.accent,
                     modifier = Modifier
-                        .size(29.dp)
-                        .rotate(plusRotation)
+                        .size(25.dp)
+                        .graphicsLayer { rotationZ = plusRotation }
                 )
             }
 
@@ -161,7 +165,7 @@ fun ComposerSection(
                     maxLines = 5,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = if (state.settings.enterToSend) ImeAction.Send else ImeAction.Default
+                        imeAction = if (enterToSend) ImeAction.Send else ImeAction.Default
                     ),
                     keyboardActions = KeyboardActions(
                         onSend = {
@@ -175,8 +179,8 @@ fun ComposerSection(
                         if (text.isEmpty()) {
                             Text(
                                 text = "询问 ChatTPG",
-                                color = if (isFocused) colors.textSecondary.copy(alpha = 0.82f) else colors.textSecondary,
-                                fontSize = 20.sp,
+                                color = colors.textSecondary,
+                                fontSize = 18.sp,
                                 textAlign = if (!isFocused) TextAlign.Center else TextAlign.Start,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -204,7 +208,7 @@ fun ComposerSection(
                         else -> "mic"
                     },
                     transitionSpec = {
-                        (fadeIn(tween(130, 35)) + scaleIn(initialScale = 0.82f, animationSpec = tween(180)))
+                        (fadeIn(tween(130, 35)) + scaleIn(initialScale = 0.58f, animationSpec = spring(0.62f, 560f)))
                             .togetherWith(fadeOut(tween(95)) + scaleOut(targetScale = 0.82f, animationSpec = tween(105)))
                     },
                     label = "composerRightAction"
@@ -216,13 +220,13 @@ fun ComposerSection(
                                     .size(48.dp)
                                     .pressBounce(onClick = onSend)
                                     .padding(6.dp)
-                                    .background(colors.textPrimary, CircleShape),
+                                    .background(colors.primaryButton, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Rounded.ArrowUpward,
                                     contentDescription = "发送",
-                                    tint = colors.background,
+                                    tint = Color.White,
                                     modifier = Modifier.size(23.dp)
                                 )
                             }
@@ -234,14 +238,14 @@ fun ComposerSection(
                                     .semantics { contentDescription = "停止生成" }
                                     .pressBounce(onClick = onStop)
                                     .padding(6.dp)
-                                    .background(colors.textPrimary, CircleShape),
+                                    .background(colors.primaryButton, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(13.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(colors.background)
+                                        .background(Color.White)
                                 )
                             }
                         }
@@ -254,7 +258,7 @@ fun ComposerSection(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = micOutlineIcon(colors.textPrimary),
+                                    imageVector = remember { micOutlineIcon() },
                                     contentDescription = "语音输入",
                                     tint = colors.textPrimary,
                                     modifier = Modifier.size(28.dp)

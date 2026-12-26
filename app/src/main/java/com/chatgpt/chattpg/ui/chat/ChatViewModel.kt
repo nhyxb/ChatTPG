@@ -74,10 +74,32 @@ data class ChatUiState(
             .sortedWith(compareByDescending<Conversation> { it.pinned }.thenByDescending { it.updatedAt })
 }
 
+// Sync may reorder conversations or remove the streamed message. Treat its index as a hint.
+internal inline fun ChatUiState.editMessage(
+    conversationId: String,
+    messageId: String,
+    indexHint: Int = -1,
+    updatedAt: Long? = null,
+    transform: (ChatMessage) -> ChatMessage
+): ChatUiState {
+    val chatIndex = conversations.indexOfFirst { it.id == conversationId }
+    if (chatIndex < 0) return this
+    val chat = conversations[chatIndex]
+    val index = if (chat.messages.getOrNull(indexHint)?.id == messageId) {
+        indexHint
+    } else chat.messages.indexOfLast { it.id == messageId }
+    if (index < 0) return this
+    val messages = chat.messages.toMutableList()
+    messages[index] = transform(messages[index])
+    val result = conversations.toMutableList()
+    result[chatIndex] = chat.copy(messages = messages, updatedAt = updatedAt ?: chat.updatedAt)
+    return copy(conversations = result)
+}
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val conversationStore = ConversationStore(application)
-    private val server: ChatTransport = ServerTransport()
+    private val server: ChatTransport by lazy { ServerTransport() }
     private val sync = ServerSync(application.filesDir)
     private val syncRequests = Channel<Unit>(Channel.CONFLATED)
     private var syncedUsage = emptyMap<String,Int>()
@@ -307,30 +329,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val reasoningBuilder = StringBuilder(assistantMsg.reasoning)
             val producedAttachments = assistantMsg.attachments.toMutableList()
             var dirty = false
-            var lastFlush = System.currentTimeMillis()
+            var waitingForText = assistantMsg.status == MessageStatus.THINKING
+            var lastFlush = System.nanoTime()
 
             fun flush(force: Boolean = false) {
-                val now = System.currentTimeMillis()
-                if (!force && now - lastFlush < 36L) return
+                if (!dirty) return
+                val now = System.nanoTime()
+                if (!force && now - lastFlush < 36_000_000L) return
                 lastFlush = now
                 dirty = false
                 val snapshotText = textBuilder.toString()
                 val snapshotReason = reasoningBuilder.toString()
                 val snapshotAtt = producedAttachments.toList()
                 _uiState.update { state ->
-                    state.copy(
-                        conversations = state.conversations.map { c ->
-                            if (c.id != convId) c else c.copy(
-                                messages = c.messages.map { m ->
-                                    if (m.id != assistantMsgId) m else m.copy(
-                                        content = snapshotText,
-                                        reasoning = snapshotReason,
-                                        attachments = snapshotAtt
-                                    )
-                                }
-                            )
-                        }
-                    )
+                    state.editMessage(convId, assistantMsgId, indexHint = assistantIndex) {
+                        it.copy(content = snapshotText, reasoning = snapshotReason, attachments = snapshotAtt)
+                    }
                 }
             }
 
@@ -340,16 +354,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 transport.streamCompletion(payload).collect { event ->
                     when (event) {
                         is StreamEvent.Thinking -> {
+                            waitingForText = true
                             updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.THINKING) }
                         }
                         is StreamEvent.ReasoningDelta -> {
-                            if (settings.showReasoning) reasoningBuilder.append(event.delta)
-                            flush(force = true)
+                            if (settings.showReasoning) {
+                                reasoningBuilder.append(event.delta)
+                                dirty = true
+                                flush()
+                            }
                         }
                         is StreamEvent.TextDelta -> {
-                            if (_uiState.value.conversations.firstOrNull { it.id == convId }
-                                    ?.messages?.firstOrNull { it.id == assistantMsgId }?.status == MessageStatus.THINKING
-                            ) {
+                            if (waitingForText) {
+                                waitingForText = false
+                                flush(force = true)
                                 updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.STREAMING) }
                             }
                             textBuilder.append(event.delta)
@@ -358,6 +376,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         is StreamEvent.AttachmentProduced -> {
                             producedAttachments.add(event.attachment)
+                            dirty = true
                             flush(force = true)
                         }
                         is StreamEvent.Completed -> {
@@ -376,6 +395,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                flush(force = true)
                 // 流结束后兜底：若没有任何事件到达（例如空流）
                 updateMessage(convId, assistantMsgId) {
                     if (it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING) {
@@ -411,14 +431,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateMessage(convId: String, messageId: String, transform: (ChatMessage) -> ChatMessage) {
         _uiState.update { state ->
-            state.copy(
-                conversations = state.conversations.map { conv ->
-                    if (conv.id != convId) conv else conv.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = conv.messages.map { m -> if (m.id == messageId) transform(m) else m }
-                    )
-                }
-            )
+            state.editMessage(convId, messageId, updatedAt = System.currentTimeMillis(), transform = transform)
         }
     }
 

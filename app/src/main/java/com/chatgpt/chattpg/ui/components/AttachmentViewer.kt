@@ -23,18 +23,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -63,12 +63,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.chatgpt.chattpg.data.model.Attachment
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 全屏图片查看器：支持左右翻页、双指捏合缩放、单指平移、双击放大/还原、下拉关闭、保存相册与分享。
@@ -86,7 +87,7 @@ fun AttachmentImageViewer(
     var chromeVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        bgAlpha.animateTo(1f, tween(220))
+        bgAlpha.animateTo(1f, tween(300, easing = OneUiEmphasized))
     }
 
     fun saveToGallery(att: Attachment) {
@@ -140,10 +141,12 @@ fun AttachmentImageViewer(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        FullScreenDialogBars(dark = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = bgAlpha.value))
+                .graphicsLayer { alpha = bgAlpha.value }
+                .background(Color.Black)
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -240,8 +243,8 @@ fun AttachmentImageViewer(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
+                                scaleX = scale * (0.93f + 0.07f * bgAlpha.value)
+                                scaleY = scaleX
                                 translationX = offsetX
                                 translationY = offsetY + dismissDragY
                                 alpha = (1f - (abs(dismissDragY) / 420f)).coerceIn(0.25f, 1f)
@@ -308,8 +311,8 @@ private fun CircleActionButton(icon: androidx.compose.ui.graphics.vector.ImageVe
     Box(
         modifier = Modifier
             .size(44.dp)
-            .background(Color(0xFF2A2A2E), CircleShape)
-            .pressBounce(onClick = onClick),
+            .pressBounce(onClick = onClick)
+            .background(Color(0xFF252528), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(22.dp))

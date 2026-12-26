@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -35,8 +34,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.BuiltInModels
+import com.chatgpt.chattpg.ui.components.OneUiCheck
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.rememberRevealTimeline
+import com.chatgpt.chattpg.ui.theme.reveal
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +57,8 @@ fun AttachBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.card,
+        scrimColor = colors.scrim,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         dragHandle = null
     ) {
         Column(modifier = Modifier.padding(bottom = 30.dp)) {
@@ -64,7 +68,7 @@ fun AttachBottomSheet(
                     .size(width = 36.dp, height = 4.dp)
                     .align(Alignment.CenterHorizontally)
                     .clip(CircleShape)
-                    .background(colors.border)
+                    .background(colors.handle)
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
@@ -76,17 +80,19 @@ fun AttachBottomSheet(
                     Triple("文件", Icons.Rounded.Description, onPickFiles),
                     Triple("示例图", Icons.Rounded.AutoAwesome, onAddSampleImages)
                 )
-                actions.forEach { (label, icon, cb) ->
+                val timeline = rememberRevealTimeline(lastDelay = 50 + 26 * actions.lastIndex)
+                actions.forEachIndexed { index, (label, icon, cb) ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.composer)
+                            .reveal(delay = 50 + 26 * index, lift = 18.dp, timeline = timeline)
                             .pressBounce(onClick = { onDismiss(); cb() })
+                            .clip(RoundedCornerShape(21.dp))
+                            .background(colors.inset)
                             .padding(vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(icon, contentDescription = label, tint = colors.textPrimary, modifier = Modifier.size(26.dp))
+                        Icon(icon, contentDescription = label, tint = colors.accent, modifier = Modifier.size(26.dp))
                         Spacer(Modifier.height(8.dp))
                         Text(label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
@@ -129,7 +135,7 @@ fun AttachBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(colors.composer)
+                            .background(colors.inset)
                             .pressBounce {
                                 onDismiss()
                                 onPromptSelected(prompt)
@@ -156,6 +162,8 @@ fun ModelBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.card,
+        scrimColor = colors.scrim,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         dragHandle = null
     ) {
         Column(modifier = Modifier.padding(bottom = 30.dp)) {
@@ -180,7 +188,10 @@ fun ModelBottomSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(model.name, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                model.name, color = if (selected) colors.accent else colors.textPrimary,
+                                fontSize = 17.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
                             if (model.badge.isNotEmpty()) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -189,7 +200,7 @@ fun ModelBottomSheet(
                                     fontSize = 11.sp,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(colors.composer)
+                                        .background(colors.inset)
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -198,7 +209,7 @@ fun ModelBottomSheet(
                         Text(model.subtitle, color = colors.textSecondary, fontSize = 13.sp)
                     }
                     if (selected) {
-                        Icon(Icons.Rounded.Check, contentDescription = "已选择", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                        OneUiCheck()
                     }
                 }
             }
@@ -232,11 +243,11 @@ fun SheetRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.composer),
+                .clip(CircleShape)
+                .background(colors.selection),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+            Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(21.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {

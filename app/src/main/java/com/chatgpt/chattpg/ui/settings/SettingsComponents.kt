@@ -1,9 +1,12 @@
 package com.chatgpt.chattpg.ui.settings
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,17 +23,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -38,7 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.ui.components.CircleIconButton
-import com.chatgpt.chattpg.ui.components.pressBounce
+import com.chatgpt.chattpg.ui.components.RoundedTabs
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 @Composable
@@ -70,7 +77,9 @@ fun SettingsTopBar(
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center)
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp)
         )
         if (onInfo != null) {
             CircleIconButton(
@@ -94,7 +103,7 @@ fun SettingsTopBar(
 @Composable
 fun SettingsGroupCard(
     modifier: Modifier = Modifier,
-    corner: Int = 28,
+    corner: Int = 26,
     content: @Composable () -> Unit
 ) {
     val colors = LocalChatColors.current
@@ -103,7 +112,6 @@ fun SettingsGroupCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(corner.dp))
             .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(corner.dp))
     ) {
         content()
     }
@@ -112,6 +120,7 @@ fun SettingsGroupCard(
 @Composable
 fun SettingRow(
     icon: ImageVector? = null,
+    iconColor: Color = LocalChatColors.current.primaryButton,
     title: String,
     subtitle: String? = null,
     showChevron: Boolean = true,
@@ -129,21 +138,16 @@ fun SettingRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(27.dp)
-                )
+                SettingIcon(icon, iconColor)
                 Spacer(Modifier.width(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = colors.textPrimary,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Normal,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle != null) {
@@ -166,20 +170,35 @@ fun SettingRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = colors.textSecondary,
+                    tint = colors.textTertiary,
                     modifier = Modifier.size(24.dp)
                 )
             }
         }
         if (showDivider) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.divider)
-            )
+            SettingDivider(hasIcon = icon != null)
         }
     }
+}
+
+@Composable
+internal fun SettingIcon(icon: ImageVector, color: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(27.dp).drawBehind {
+            drawCircle(color, radius = 16.dp.toPx())
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SettingDivider(hasIcon: Boolean = false) {
+    Box(
+        Modifier.fillMaxWidth().padding(start = if (hasIcon) 67.dp else 20.dp, end = 20.dp)
+            .height(0.5.dp).background(LocalChatColors.current.divider)
+    )
 }
 
 @Composable
@@ -201,13 +220,15 @@ fun SettingSwitchRow(
         trailing = {
             Switch(
                 checked = checked,
+                modifier = Modifier.graphicsLayer { scaleX = 0.88f; scaleY = 0.83f },
+                thumbContent = {},
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = colors.accent,
-                    uncheckedThumbColor = colors.textSecondary,
-                    uncheckedTrackColor = colors.composer,
-                    uncheckedBorderColor = colors.border
+                    checkedTrackColor = colors.primaryButton,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = if (colors.isDark) Color(0xFF65656A) else Color(0xFFACADB5),
+                    uncheckedBorderColor = Color.Transparent
                 )
             )
         },
@@ -215,6 +236,7 @@ fun SettingSwitchRow(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingSliderRow(
     title: String,
@@ -233,22 +255,39 @@ fun SettingSliderRow(
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = colors.textPrimary, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            Text(valueText, color = colors.textSecondary, fontSize = 15.sp)
+            Text(valueText, color = colors.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
+        val interaction = remember { MutableInteractionSource() }
         Slider(
+            interactionSource = interaction,
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,
             steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.textPrimary,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.divider
-            )
+            thumb = {
+                val pressed by interaction.collectIsPressedAsState()
+                val dragging by interaction.collectIsDraggedAsState()
+                val scale by animateFloatAsState(
+                    if (dragging || pressed) 1.26f else 1f, spring(0.68f, 520f), label = "sliderThumb"
+                )
+                Box(
+                    Modifier.size(20.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+                        .background(colors.primaryButton, CircleShape)
+                )
+            },
+            track = {
+                val fraction = (value - valueRange.start) / (valueRange.endInclusive - valueRange.start)
+                Box(Modifier.fillMaxWidth().height(5.dp).background(colors.divider, CircleShape)) {
+                    Box(
+                        Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(5.dp)
+                            .background(colors.primaryButton, CircleShape)
+                    )
+                }
+            }
         )
     }
     if (showDivider) {
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+        SettingDivider()
     }
 }
 
@@ -268,25 +307,10 @@ fun SettingChoiceRow(
     ) {
         Text(title, color = colors.textPrimary, fontSize = 17.sp)
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEachIndexed { index, label ->
-                val selected = index == selectedIndex
-                Text(
-                    text = label,
-                    color = if (selected) colors.background else colors.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) colors.textPrimary else colors.composer)
-                        .pressBounce { onSelect(index) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
-        }
+        RoundedTabs(options, selectedIndex, onSelect)
     }
     if (showDivider) {
-        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
+        SettingDivider()
     }
 }
 

@@ -1,14 +1,7 @@
 package com.chatgpt.chattpg.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -37,7 +28,6 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
@@ -57,16 +47,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chatgpt.chattpg.R
+import com.chatgpt.chattpg.ui.components.floatingField
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.icons.giftCustomIcon
 import com.chatgpt.chattpg.ui.icons.usageChartIcon
@@ -77,21 +71,22 @@ data class SettingsEntry(
     val key: String,
     val title: String,
     val icon: ImageVector,
+    val iconColor: Color,
     val subtitle: String? = null,
     val keywords: String
 )
 
 val AllSettingsEntries = listOf(
-    SettingsEntry("general", "常规", Icons.Outlined.Settings, keywords = "general theme 主题 字体 语言 深色 浅色 传输"),
-    SettingsEntry("usage", "用量与限额", Icons.Outlined.BarChart, keywords = "usage limit 用量 限额 次数 配额"),
-    SettingsEntry("notifications", "通知", Icons.Outlined.Notifications, keywords = "notification 通知 推送 声音 震动"),
-    SettingsEntry("voice", "语音", Icons.Outlined.AutoAwesome, keywords = "voice 语音 朗读 语速 音色 麦克风"), // 图标在渲染时替换为波纹图标
-    SettingsEntry("wellbeing", "安全与身心健康", Icons.Outlined.Shield, keywords = "safety wellbeing 安全 身心健康 提醒"),
-    SettingsEntry("account", "账户安全与登录", Icons.Outlined.Lock, keywords = "account login security 账户 登录 密码"),
-    SettingsEntry("storage", "存储", Icons.Outlined.Storage, keywords = "storage cache 存储 缓存 清理"),
-    SettingsEntry("privacy", "隐私中心", Icons.Outlined.VerifiedUser, keywords = "privacy 隐私 数据 训练"),
-    SettingsEntry("data", "历史记录和数据", Icons.Outlined.History, keywords = "history data export 历史 记录 数据 导出 删除"),
-    SettingsEntry("transport", "服务端同步", Icons.Outlined.Bolt, keywords = "transport websocket webhook astrbot http 长轮询 接口 api")
+    SettingsEntry("general", "常规", Icons.Outlined.Settings, Color(0xFF737D8E), keywords = "general theme 主题 字体 语言 深色 浅色 传输"),
+    SettingsEntry("usage", "用量与限额", Icons.Outlined.BarChart, Color(0xFF3F84EC), keywords = "usage limit 用量 限额 次数 配额"),
+    SettingsEntry("notifications", "通知", Icons.Outlined.Notifications, Color(0xFFEB6E40), keywords = "notification 通知 推送 声音 震动"),
+    SettingsEntry("voice", "语音", Icons.Outlined.AutoAwesome, Color(0xFF8860D5), keywords = "voice 语音 朗读 语速 音色 麦克风"), // 图标在渲染时替换为波纹图标
+    SettingsEntry("wellbeing", "安全与身心健康", Icons.Outlined.Shield, Color(0xFF16A38C), keywords = "safety wellbeing 安全 身心健康 提醒"),
+    SettingsEntry("account", "账户安全与登录", Icons.Outlined.Lock, Color(0xFF3978DA), keywords = "account login security 账户 登录 密码"),
+    SettingsEntry("storage", "存储", Icons.Outlined.Storage, Color(0xFFDC8B1A), keywords = "storage cache 存储 缓存 清理"),
+    SettingsEntry("privacy", "隐私中心", Icons.Outlined.VerifiedUser, Color(0xFF209664), keywords = "privacy 隐私 数据 训练"),
+    SettingsEntry("data", "历史记录和数据", Icons.Outlined.History, Color(0xFF6974CF), keywords = "history data export 历史 记录 数据 导出 删除"),
+    SettingsEntry("transport", "服务端同步", Icons.Outlined.Bolt, Color(0xFF288EA9), keywords = "transport websocket webhook astrbot http 长轮询 接口 api")
 )
 
 @Composable
@@ -160,10 +155,10 @@ fun SettingsHomeScreen(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(colors.composer),
+                                    .background(colors.selection),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textPrimary)
+                                Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.accent)
                             }
                             Spacer(Modifier.width(14.dp))
                             Column {
@@ -186,25 +181,22 @@ fun SettingsHomeScreen(
                                     .padding(horizontal = 20.dp, vertical = 22.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = giftCustomIcon(colors.textPrimary),
-                                    contentDescription = null,
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(31.dp)
+                                SettingIcon(
+                                    remember { giftCustomIcon() }, Color(0xFF8557D9), Modifier.size(31.dp)
                                 )
                                 Spacer(Modifier.width(20.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "自定义 ChatTPG",
                                         color = colors.textPrimary,
-                                        fontSize = 21.sp,
+                                        fontSize = 19.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                     Spacer(Modifier.height(5.dp))
                                     Text(
                                         text = "个性、记忆、插件等",
                                         color = colors.textSecondary,
-                                        fontSize = 17.sp
+                                        fontSize = 15.sp
                                     )
                                 }
                                 Icon(
@@ -225,10 +217,11 @@ fun SettingsHomeScreen(
                         filteredEntries.forEachIndexed { index, entry ->
                             SettingRow(
                                 icon = when (entry.key) {
-                                    "voice" -> voiceWaveIcon(colors.textPrimary)
-                                    "usage" -> usageChartIcon(colors.textPrimary)
+                                    "voice" -> remember { voiceWaveIcon() }
+                                    "usage" -> remember { usageChartIcon() }
                                     else -> entry.icon
                                 },
+                                iconColor = entry.iconColor,
                                 title = entry.title,
                                 subtitle = entry.subtitle,
                                 showChevron = true,
@@ -253,6 +246,18 @@ fun SettingsHomeScreen(
             }
         }
 
+        // Keep the scrolling list from showing through the floating search field and gesture bar.
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().height(132.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to colors.background.copy(alpha = 0f),
+                        0.38f to colors.background,
+                        1f to colors.background
+                    )
+                )
+        )
+
         // 底部悬浮「搜索设置」胶囊
         Row(
             modifier = Modifier
@@ -262,9 +267,7 @@ fun SettingsHomeScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
                 .height(64.dp)
-                .clip(CircleShape)
-                .background(colors.composer)
-                .border(1.dp, colors.border, CircleShape)
+                .floatingField(searchFocused)
                 .pressBounce(pressedScale = 1f) {
                     searchFocus.requestFocus()
                     keyboard?.show()
@@ -273,9 +276,9 @@ fun SettingsHomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Outlined.Search,
+                ImageVector.vectorResource(R.drawable.oui_des_ic_ab_search),
                 contentDescription = "搜索",
-                tint = colors.textPrimary,
+                tint = if (searchFocused) colors.accent else colors.textPrimary,
                 modifier = Modifier.size(27.dp)
             )
             Spacer(Modifier.width(16.dp))
@@ -293,7 +296,7 @@ fun SettingsHomeScreen(
                         .onFocusChanged { searchFocused = it.isFocused },
                     textStyle = TextStyle(
                         color = colors.textPrimary,
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         textAlign = if (query.isEmpty() && !searchFocused) TextAlign.Center else TextAlign.Start
                     ),
                     cursorBrush = SolidColor(colors.accent),
@@ -302,7 +305,7 @@ fun SettingsHomeScreen(
                             Text(
                                 "搜索设置",
                                 color = colors.textSecondary,
-                                fontSize = 20.sp,
+                                fontSize = 18.sp,
                                 textAlign = if (!searchFocused) TextAlign.Center else TextAlign.Start,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -361,7 +364,7 @@ fun SettingsHomeScreen(
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { showAbout = false }) {
-                    Text("知道了", color = colors.textPrimary)
+                    Text("知道了", color = colors.accent)
                 }
             }
         )

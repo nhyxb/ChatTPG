@@ -63,6 +63,8 @@ internal fun mergeState(base: SyncState, local: SyncState, remote: SyncState): S
     val settings = when {
         remote.settings == null -> local.settings
         local.settings == null -> remote.settings
+        local.settings == remote.settings || local.settings == base.settings -> remote.settings
+        remote.settings == base.settings -> local.settings
         else -> wireJson.decodeFromJsonElement<AppSettings>(mergeSettings(
             wireJson.encodeToJsonElement(base.settings ?: AppSettings()),
             wireJson.encodeToJsonElement(local.settings), wireJson.encodeToJsonElement(remote.settings)

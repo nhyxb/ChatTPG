@@ -4,18 +4,19 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)](https://developer.android.com/)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A522.13-339933.svg)](https://nodejs.org/)
 
-参考 ChatGPT Android 客户端界面制作的原生聊天应用，配一个单用户共享服务端。手机通过一个编译期固定的 HTTPS 地址同步数据并接收流式回复；切换上游模型服务只需在 WebUI 里操作，无须重新编译手机应用。
+ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用，沿用 ChatGPT 客户端的对话布局，采用 One UI 风格的控件与动效。手机通过编译时指定的服务端同步数据并接收流式回复。更换上游模型服务时，在 WebUI 中修改配置即可，无须重新编译应用。
 
-| 首页 | Markdown 渲染 | 代码高亮与表格 |
+| 首页 | 更多 | 常规设置 |
 | --- | --- | --- |
-| ![首页](docs/screenshots/home.png) | ![Markdown 渲染](docs/screenshots/markdown_top.png) | ![代码高亮与表格](docs/screenshots/markdown.png) |
+| ![深色首页与输入栏](docs/screenshots/home.png) | ![更多页的快捷操作和搜索栏](docs/screenshots/more.png) | ![浅色主题下的外观与交互设置](docs/screenshots/general.png) |
 
 ## 功能
 
 ### Android 客户端
 
+- **One UI 风格**的界面采用圆角分组、滑动选中指示器和按压回弹。「更多」和附件面板的卡片依次入场，侧栏可跟随手指拖动。
 - **对话**：流式回复、思考态动效、停止生成、重新生成、点赞点踩、系统 TTS 朗读，长按消息可复制、朗读或重新生成。
-- **Markdown**：自研解析与渲染，支持标题、强调、列表与任务列表、引用、表格横向滚动、代码块语法高亮与一键复制。
+- **Markdown**：自研解析与渲染，支持标题、强调、列表与任务列表、引用、表格横向滚动、代码块语法高亮与一键复制。旧版渲染示例包括[图文排版](docs/screenshots/markdown_top.png)和[代码高亮与表格](docs/screenshots/markdown.png)。
 - **附件**：相册多选、拍照、文件与内置示例图片。消息内多图横滑，全屏查看器支持缩放、翻页、分享与保存；Markdown 文件可切换渲染预览与原文。
 - **会话管理**：侧栏新建、搜索、重命名、置顶、分享和删除，从左缘滑出。
 - **设置**：深色 / 浅色 / 跟随系统、字号、回车发送、触感反馈、朗读音色与语速、个人资料等，支持关键词搜索。
@@ -45,7 +46,7 @@ flowchart LR
 | `app/` | Android 客户端，Kotlin + Jetpack Compose |
 | `app/src/main/java/com/chatgpt/chattpg/data/` | 数据模型、本地存储、服务端同步与三方合并 |
 | `app/src/main/java/com/chatgpt/chattpg/transport/` | 服务端传输与本地模拟传输 |
-| `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`settings`、`components`（Markdown、附件）、`navigation` |
+| `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`more`（更多）、`settings`（设置）、`components`（控件、Markdown、附件）、`navigation`（导航）、`theme`（配色与动效） |
 | `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）和 `web/`（WebUI） |
 | `server/PROTOCOLS.md` | 六种上游的请求与响应约定 |
 | `docs/screenshots/` | README 截图 |
@@ -108,6 +109,17 @@ export CHATTPG_CLIENT_TOKEN='<与服务端一致的客户端令牌>'
 ```
 
 把示例域名换成实际地址，不加 `/api`。产物为 `app/build/outputs/apk/debug/app-debug.apk`。更换服务端地址或客户端令牌后需要重新构建。手机端「设置 → 服务端同步」只显示状态并提供立即同步。旧版保存在手机上的上游地址与令牌不会迁往新服务端。
+
+### 构建本机优化版
+
+日常使用或测试动画流畅度时，可沿用上面任一方式的服务端配置，执行以下命令。
+
+```bash
+./gradlew :app:assembleOptimized
+adb install -r app/build/outputs/apk/optimized/app-optimized.apk
+```
+
+`optimized` 关闭调试，启用 R8 代码优化和资源压缩。它与 `debug` 使用相同包名和本机调试签名，可覆盖安装同一签名的调试版，保留应用数据。请勿公开分发含有客户端令牌的 APK。性能对比及测量方法见[实机测试记录](docs/performance.md)。
 
 ### 接入真实上游
 
@@ -218,7 +230,7 @@ node server/fixture.mjs
 ./gradlew :app:testDebugUnitTest -PCHATTPG_SERVER_URL=http://127.0.0.1:18787 -PCHATTPG_CLIENT_TOKEN=fixture-phone --rerun-tasks
 ```
 
-联调使用两个独立临时目录，覆盖带鉴权的流式聊天、附件上传、恢复、重启后合并和删除。测试完成后关闭测试库，交付时使用正常部署参数重新构建 APK。
+联调使用两个独立临时目录，覆盖带鉴权的流式聊天、附件上传、恢复、重启后合并和删除。客户端单元测试还覆盖深浅主题对比度、流式代码高亮、消息重排和删除后的增量更新。测试完成后关闭测试库，交付时使用正常部署参数重新构建 APK。
 
 ## 已知限制
 
@@ -229,7 +241,9 @@ node server/fixture.mjs
 
 ## 许可证
 
-[MIT](LICENSE)
+ChatTPG 使用 [MIT 许可证](LICENSE)。
+
+侧栏和搜索图标、勾选动画取自 [tribalfs/oneui-design](https://github.com/tribalfs/oneui-design/tree/1befedd193025f2271f741e10fd12bc0f101b17e)。圆角分段控件、侧栏配色、触摸反馈与动效曲线已移植到 Compose。[资源清单及原始 MIT 许可声明](app/src/main/assets/licenses/oneui-design.txt)随 APK 一同打包。
 
 ## 声明
 

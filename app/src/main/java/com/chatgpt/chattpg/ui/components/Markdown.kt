@@ -8,8 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +59,12 @@ sealed interface MdBlock {
 }
 
 object MarkdownParser {
+    private val heading = Regex("^#{1,6}\\s+.*")
+    private val headingPrefix = Regex("^#{1,6}\\s+")
+    private val listItem = Regex("^\\s*([-*+]|\\d+[.)])\\s+.*")
+    private val bulletPrefix = Regex("^[-*+]\\s+")
+    private val orderedPrefix = Regex("^\\s*(\\d+)[.)]\\s+")
+    private val tableDivider = Regex("^\\|?[\\s:\\-|]+\\|?$")
 
     fun parseBlocks(markdown: String): List<MdBlock> {
         val lines = markdown.replace("\r\n", "\n").split("\n")
@@ -85,7 +88,7 @@ object MarkdownParser {
                     blocks.add(MdBlock.CodeBlock(lang.ifEmpty { "text" }, codeLines.joinToString("\n")))
                 }
 
-                Regex("^#{1,6}\\s+.*").matches(trimmed) -> {
+                heading.matches(trimmed) -> {
                     val level = trimmed.takeWhile { it == '#' }.length
                     blocks.add(MdBlock.Heading(level, trimmed.drop(level).trim()))
                     i++
@@ -117,16 +120,14 @@ object MarkdownParser {
                 }
 
                 isListItem(line) -> {
-                    val ordered = Regex("^\\s*\\d+[.)]\\s+").containsMatchIn(line)
+                    val number = orderedPrefix.find(line)
+                    val ordered = number != null
                     val items = mutableListOf<String>()
-                    var start = 1
-                    if (ordered) {
-                        start = Regex("^\\s*(\\d+)[.)]\\s+").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-                    }
+                    val start = number?.groupValues?.get(1)?.toIntOrNull() ?: 1
                     while (i < lines.size && isListItem(lines[i])) {
                         val raw = lines[i].trim()
-                            .replace(Regex("^[-*+]\\s+"), "")
-                            .replace(Regex("^\\d+[.)]\\s+"), "")
+                            .replaceFirst(bulletPrefix, "")
+                            .replaceFirst(orderedPrefix, "")
                         items.add(raw)
                         i++
                     }
@@ -137,7 +138,7 @@ object MarkdownParser {
                     val para = StringBuilder()
                     while (i < lines.size && lines[i].trim().isNotEmpty() &&
                         !lines[i].trim().startsWith("```") &&
-                        !Regex("^#{1,6}\\s+").containsMatchIn(lines[i].trim()) &&
+                        !headingPrefix.containsMatchIn(lines[i].trim()) &&
                         !lines[i].trim().startsWith(">") &&
                         !isListItem(lines[i]) &&
                         !looksLikeTable(lines, i)
@@ -155,13 +156,13 @@ object MarkdownParser {
     }
 
     private fun isListItem(line: String): Boolean =
-        Regex("^\\s*([-*+]|\\d+[.)])\\s+.*").matches(line)
+        listItem.matches(line)
 
     private fun looksLikeTable(lines: List<String>, index: Int): Boolean {
         if (index + 1 >= lines.size) return false
-        val l1 = lines[index].trim()
-        val l2 = lines[index + 1].trim()
-        return l1.contains("|") && Regex("^\\|?[\\s:\\-|]+\\|?$").matches(l2) && l2.contains("-")
+        if ('|' !in lines[index]) return false
+        val divider = lines[index + 1].trim()
+        return '-' in divider && tableDivider.matches(divider)
     }
 
     private fun splitTableRow(row: String): List<String> =
@@ -198,8 +199,8 @@ object MarkdownParser {
                 text[i] == '`' -> {
                     val end = text.indexOf('`', i + 1)
                     if (end > i + 1) {
-                        val bg = if (colors.isDark) Color(0xFF2B2B30) else Color(0xFFEAEAEF)
-                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = Color(0xFFF0883E), background = bg)) {
+                        val bg = colors.inset
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, color = colors.accent, background = bg)) {
                             append(" ${text.substring(i + 1, end)} ")
                         }
                         i = end + 1
@@ -246,6 +247,10 @@ object MarkdownParser {
         "init", "constructor", "by", "lazy", "def", "from", "print", "println", "range", "lambda"
     )
 
+    private val pythonKeywords = setOf("for", "in", "while", "return", "True", "False", "None", "and", "or", "not")
+    private fun Char.isNameStart() = this in 'a'..'z' || this in 'A'..'Z' || this == '_'
+    private fun Char.isNamePart() = isNameStart() || this in '0'..'9'
+
     fun highlightCode(code: String, language: String, colors: ChatColors): AnnotatedString = buildAnnotatedString {
         val isPython = language.contains("py", ignoreCase = true)
         val baseColor = if (colors.isDark) Color(0xFFE6E6EB) else Color(0xFF24292E)
@@ -255,77 +260,68 @@ object MarkdownParser {
         val numberColor = if (colors.isDark) Color(0xFF79C0FF) else Color(0xFF005CC5)
         val funcColor = if (colors.isDark) Color(0xFFD2A8FF) else Color(0xFF6F42C1)
 
-        val lines = code.split("\n")
-        lines.forEachIndexed { lineIndex, line ->
-            var pos = 0
-            while (pos < line.length) {
-                val rest = line.substring(pos)
-                when {
-                    rest.startsWith("//") || (isPython && rest.startsWith("#")) -> {
-                        withStyle(SpanStyle(color = commentColor)) { append(rest) }
-                        pos = line.length
-                    }
-                    rest.startsWith("/*") -> {
-                        val close = rest.indexOf("*/")
-                        val end = if (close >= 0) pos + close + 2 else line.length
-                        withStyle(SpanStyle(color = commentColor)) { append(line.substring(pos, end)) }
-                        pos = end
-                    }
-                    rest.startsWith("\"") || rest.startsWith("'") -> {
-                        val q = rest[0]
-                        var end = pos + 1
-                        while (end < line.length && line[end] != q) {
-                            if (line[end] == '\\') end++
-                            end++
-                        }
-                        end = (end + 1).coerceAtMost(line.length)
-                        withStyle(SpanStyle(color = stringColor)) { append(line.substring(pos, end)) }
-                        pos = end
-                    }
-                    rest.startsWith("@") -> {
-                        val m = Regex("^@[A-Za-z0-9_]+").find(rest)
-                        if (m != null) {
-                            withStyle(SpanStyle(color = keywordColor)) { append(m.value) }
-                            pos += m.value.length
-                        } else { withStyle(SpanStyle(color = baseColor)) { append(rest[0]) }; pos++ }
-                    }
-                    rest[0].isLetter() || rest[0] == '_' -> {
-                        val m = Regex("^[A-Za-z_][A-Za-z0-9_]*").find(rest)
-                        if (m != null) {
-                            val word = m.value
-                            val afterIdx = pos + word.length
-                            val isCall = afterIdx < line.length && line[afterIdx] == '('
-                            val color = when {
-                                word in kotlinKeywords || (isPython && word in setOf("for", "in", "while", "return", "True", "False", "None", "and", "or", "not")) -> keywordColor
-                                isCall -> funcColor
-                                else -> baseColor
-                            }
-                            withStyle(SpanStyle(color = color, fontWeight = if (word in kotlinKeywords) FontWeight.SemiBold else FontWeight.Normal)) {
-                                append(word)
-                            }
-                            pos = afterIdx
-                        } else {
-                            withStyle(SpanStyle(color = baseColor)) { append(rest[0]) }
+        // Append once. Only allocate spans where syntax changes the base style.
+        // Scanning by index also avoids copying the rest of long lines for every token.
+        append(code)
+        if (code.isEmpty()) return@buildAnnotatedString
+        addStyle(SpanStyle(color = baseColor), 0, code.length)
+        val keyword = SpanStyle(color = keywordColor, fontWeight = FontWeight.SemiBold)
+        val extraKeyword = SpanStyle(color = keywordColor)
+        val comment = SpanStyle(color = commentColor)
+        val string = SpanStyle(color = stringColor)
+        val number = SpanStyle(color = numberColor)
+        val call = SpanStyle(color = funcColor)
+        var pos = 0
+        while (pos < code.length) {
+            val start = pos
+            val ch = code[pos++]
+            val style = when {
+                (ch == '/' && code.getOrNull(pos) == '/') || (isPython && ch == '#') -> {
+                    while (pos < code.length && code[pos] != '\n') pos++
+                    comment
+                }
+                ch == '/' && code.getOrNull(pos) == '*' -> {
+                    while (pos < code.length && code[pos] != '\n') {
+                        if (code[pos++] == '*' && code.getOrNull(pos) == '/') {
                             pos++
+                            break
                         }
                     }
-                    rest[0].isDigit() -> {
-                        val m = Regex("^[0-9]+(\\.[0-9]+)?").find(rest)
-                        if (m != null) {
-                            withStyle(SpanStyle(color = numberColor)) { append(m.value) }
-                            pos += m.value.length
-                        } else {
-                            withStyle(SpanStyle(color = baseColor)) { append(rest[0]) }
-                            pos++
-                        }
+                    comment
+                }
+                ch == '"' || ch == '\'' -> {
+                    while (pos < code.length && code[pos] != '\n') {
+                        val next = code[pos++]
+                        if (next == ch) break
+                        if (next == '\\' && pos < code.length && code[pos] != '\n') pos++
                     }
-                    else -> {
-                        withStyle(SpanStyle(color = baseColor)) { append(rest[0]) }
-                        pos++
+                    string
+                }
+                ch == '@' && code.getOrNull(pos)?.isNamePart() == true -> {
+                    while (pos < code.length && code[pos].isNamePart()) pos++
+                    extraKeyword
+                }
+                ch.isNameStart() -> {
+                    while (pos < code.length && code[pos].isNamePart()) pos++
+                    val word = code.substring(start, pos)
+                    when {
+                        word in kotlinKeywords -> keyword
+                        isPython && word in pythonKeywords -> extraKeyword
+                        code.getOrNull(pos) == '(' -> call
+                        else -> null
                     }
                 }
+                ch in '0'..'9' -> {
+                    while (pos < code.length && code[pos] in '0'..'9') pos++
+                    if (pos + 1 < code.length && code[pos] == '.' && code[pos + 1] in '0'..'9') {
+                        pos++
+                        while (pos < code.length && code[pos] in '0'..'9') pos++
+                    }
+                    number
+                }
+                else -> null // Non-ASCII, whitespace and punctuation keep their original text.
             }
-            if (lineIndex < lines.lastIndex) append('\n')
+            if (style != null) addStyle(style, start, pos)
         }
     }
 }
@@ -353,7 +349,7 @@ fun MarkdownContent(
                         else -> 17f
                     }
                     Text(
-                        text = MarkdownParser.inline(block.text, colors),
+                        text = remember(block.text, colors) { MarkdownParser.inline(block.text, colors) },
                         color = colors.textPrimary,
                         fontSize = size.sp,
                         fontWeight = FontWeight.Bold,
@@ -396,7 +392,7 @@ fun MarkdownContent(
                                 }
                                 val clean = item.removePrefix("[x] ").removePrefix("[X] ").removePrefix("[ ] ")
                                 Text(
-                                    text = MarkdownParser.inline(clean, colors),
+                                    text = remember(clean, colors) { MarkdownParser.inline(clean, colors) },
                                     fontSize = fontSizeSp.sp,
                                     lineHeight = (fontSizeSp * 1.55f).sp,
                                     color = colors.textPrimary,
@@ -409,31 +405,18 @@ fun MarkdownContent(
                 }
 
                 is MdBlock.Quote -> {
-                    Row(
-                        modifier = Modifier
-                            .padding(vertical = 6.dp)
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .background(
-                                color = if (colors.isDark) Color(0xFF141416) else Color(0xFFF6F6F8),
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                    Column(
+                        Modifier.padding(vertical = 6.dp).fillMaxWidth()
+                            .background(colors.selection, RoundedCornerShape(18.dp))
+                            .padding(start = 18.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .fillMaxHeight()
-                                .background(colors.accent, RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
-                        )
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            block.lines.forEach { qLine ->
-                                InlineRichText(
-                                    text = qLine,
-                                    baseSize = fontSizeSp - 0.5f,
-                                    baseColor = colors.textSecondary,
-                                    onLink = { url -> openUrl(context, url) }
-                                )
-                            }
+                        block.lines.forEach { qLine ->
+                            InlineRichText(
+                                text = qLine,
+                                baseSize = fontSizeSp - 0.5f,
+                                baseColor = colors.textPrimary,
+                                onLink = { url -> openUrl(context, url) }
+                            )
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -479,7 +462,7 @@ private fun TableRow(cells: List<String>, colors: ChatColors, isHeader: Boolean,
     Row {
         cells.forEach { cell ->
             Text(
-                text = MarkdownParser.inline(cell, colors),
+                text = remember(cell, colors) { MarkdownParser.inline(cell, colors) },
                 color = colors.textPrimary,
                 fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
                 fontSize = (baseSize - 1f).sp,
@@ -529,13 +512,13 @@ private fun CodeBlockCard(block: MdBlock.CodeBlock, colors: ChatColors) {
         modifier = Modifier
             .padding(vertical = 6.dp)
             .fillMaxWidth()
-            .border(1.dp, colors.divider, RoundedCornerShape(14.dp))
-            .background(colors.codeBg, RoundedCornerShape(14.dp))
+            .border(1.dp, colors.divider, RoundedCornerShape(18.dp))
+            .background(colors.codeBg, RoundedCornerShape(18.dp))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.codeHeader, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                .background(colors.codeHeader, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -564,13 +547,13 @@ private fun CodeBlockCard(block: MdBlock.CodeBlock, colors: ChatColors) {
                 Icon(
                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = "复制代码",
-                    tint = if (copied) Color(0xFF4ADE80) else colors.textSecondary,
+                    tint = if (copied) colors.success else colors.textSecondary,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (copied) "已复制" else "复制",
-                    color = if (copied) Color(0xFF4ADE80) else colors.textSecondary,
+                    color = if (copied) colors.success else colors.textSecondary,
                     fontSize = 12.sp
                 )
             }

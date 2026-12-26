@@ -20,20 +20,6 @@ private fun PathBuilder.addCircle(cx: Float, cy: Float, r: Float) {
     close()
 }
 
-/** 截图中的双线菜单图标：上长线、下短线，圆头描边。 */
-fun menuTwoLinesIcon(color: Color = Color.White): ImageVector =
-    ImageVector.Builder(name = "MenuTwoLines", defaultWidth = 32.dp, defaultHeight = 32.dp, viewportWidth = 32f, viewportHeight = 32f)
-        .apply {
-            path(stroke = SolidColor(color), strokeLineWidth = 2.5f, strokeLineCap = StrokeCap.Round) {
-                moveTo(6f, 11.5f)
-                lineTo(26f, 11.5f)
-            }
-            path(stroke = SolidColor(color), strokeLineWidth = 2.5f, strokeLineCap = StrokeCap.Round) {
-                moveTo(6f, 20.5f)
-                lineTo(19f, 20.5f)
-            }
-        }.build()
-
 /** 语音波纹图标：5 根不同高度的圆头竖条。 */
 fun voiceWaveIcon(color: Color = Color.White): ImageVector =
     ImageVector.Builder(name = "VoiceWave", defaultWidth = 32.dp, defaultHeight = 32.dp, viewportWidth = 32f, viewportHeight = 32f)

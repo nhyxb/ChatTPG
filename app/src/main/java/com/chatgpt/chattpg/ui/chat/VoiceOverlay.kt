@@ -1,12 +1,16 @@
 package com.chatgpt.chattpg.ui.chat
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +23,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -47,11 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.chatgpt.chattpg.data.MockContent
 import com.chatgpt.chattpg.ui.components.CircleIconButton
+import com.chatgpt.chattpg.ui.components.FullScreenDialogBars
 import com.chatgpt.chattpg.ui.components.ShimmerText
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.reveal
 import com.chatgpt.chattpg.util.TtsHelper
 import kotlinx.coroutines.delay
 
@@ -123,12 +127,11 @@ fun VoiceOverlay(
         onDispose { tts.stop() }
     }
 
-    val infinite = rememberInfiniteTransition(label = "voiceWave")
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        FullScreenDialogBars(dark = colors.isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -149,7 +152,7 @@ fun VoiceOverlay(
                     onClick = onDismiss,
                     size = 50.dp
                 )
-                Text("语音对话", color = colors.textSecondary, fontSize = 15.sp)
+                Text("语音对话", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 CircleIconButton(
                     icon = Icons.Rounded.Close,
                     contentDescription = "结束语音",
@@ -164,54 +167,7 @@ fun VoiceOverlay(
                     .padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 动态声波球
-                Box(
-                    modifier = Modifier.size(240.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    for (ring in 3 downTo 1) {
-                        val anim by infinite.animateFloat(
-                            initialValue = 0.86f + ring * 0.04f,
-                            targetValue = 1.05f + ring * 0.09f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(1200 + ring * 260, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "ring_$ring"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(150.dp)
-                                .graphicsLayer {
-                                    val factor = if (phase == "speaking") anim else 0.92f + ring * 0.04f
-                                    scaleX = factor
-                                    scaleY = factor
-                                }
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color(0xFF5AC8FA).copy(alpha = if (phase == "speaking") 0.34f else 0.18f),
-                                            Color(0xFF5AC8FA).copy(alpha = 0f)
-                                        )
-                                    )
-                                )
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(136.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF4FC3F7), Color(0xFF2979FF), Color(0xFF7C4DFF))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(46.dp))
-                    }
-                }
+                VoiceOrb(phase)
 
                 Spacer(Modifier.height(30.dp))
                 if (phase == "thinking") {
@@ -248,11 +204,11 @@ fun VoiceOverlay(
             ) {
                 Text(
                     text = if (phase == "speaking") "跳过本轮" else "直接提问示例",
-                    color = colors.textPrimary,
+                    color = colors.accent,
                     fontSize = 15.sp,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(colors.circleButton)
+                        .background(colors.selection)
                         .pressBounce {
                             tts.stop()
                             if (phase == "listening") {
@@ -266,5 +222,52 @@ fun VoiceOverlay(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun VoiceOrb(phase: String) {
+    val loop = rememberInfiniteTransition(label = "voice")
+    val rotation by loop.animateFloat(
+        0f, 360f, infiniteRepeatable(tween(9600, easing = LinearEasing)), label = "orbit"
+    )
+    val pulse by loop.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breathing"
+    )
+    val energy by animateFloatAsState(
+        when (phase) {
+            "speaking" -> 1f
+            "thinking" -> 0f
+            else -> 0.48f
+        },
+        spring(0.75f, 350f), label = "voicePhase"
+    )
+    val spectrum = remember {
+        Brush.sweepGradient(listOf(Color(0xFF57D6FF), Color(0xFF456FFF), Color(0xFF9473FF), Color(0xFF57D6FF)))
+    }
+    Box(Modifier.size(240.dp).reveal(), contentAlignment = Alignment.Center) {
+        // The layers rotate independently of the microphone and caption.
+        repeat(3) { i ->
+            Box(
+                Modifier.size(160.dp).graphicsLayer {
+                    val amplitude = energy * (0.45f + 0.55f * pulse)
+                    rotationZ = (if (i == 1) -rotation else rotation) + 60f * i
+                    scaleX = 0.94f + (0.22f + i * 0.12f) * amplitude
+                    scaleY = 0.91f + (0.09f + i * 0.05f) * amplitude
+                    alpha = 0.32f - i * 0.06f
+                }.background(spectrum, CircleShape).border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+            )
+        }
+        Box(
+            Modifier.size(136.dp).graphicsLayer {
+                scaleX = 0.95f + 0.1f * energy * pulse
+                scaleY = scaleX
+                rotationZ = rotation
+            }.clip(CircleShape).background(spectrum).background(
+                Brush.radialGradient(listOf(Color(0xFF2548CE), Color(0x002548CE)))
+            )
+        )
+        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(46.dp))
     }
 }

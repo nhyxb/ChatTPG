@@ -13,12 +13,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,9 +35,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -49,9 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.R
 import com.chatgpt.chattpg.data.model.Conversation
+import com.chatgpt.chattpg.ui.components.floatingField
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.icons.micOutlineIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.rememberRevealTimeline
+import com.chatgpt.chattpg.ui.theme.reveal
 
 internal enum class MoreAction(val title: String, val icon: Int) {
     FILES("资料空间", R.drawable.more_files),
@@ -104,7 +107,7 @@ internal fun MoreScreen(
                             Text(
                                 chat.title, color = LocalChatColors.current.textPrimary, fontSize = 17.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().pressBounce(pressedScale = 0.98f) {
+                                modifier = Modifier.animateItem().fillMaxWidth().pressBounce(pressedScale = 0.98f) {
                                     focusManager.clearFocus()
                                     onOpenChat(chat.id)
                                 }.padding(horizontal = 10.dp, vertical = 15.dp)
@@ -126,7 +129,8 @@ private fun ActionGrid(onAction: (MoreAction) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = if (maxWidth >= 600.dp) 4 else 2
         val gap = (maxHeight * 0.036f).coerceIn(12.dp, 22.dp)
-        val rows = MoreAction.entries.chunked(columns)
+        val timeline = rememberRevealTimeline(lastDelay = 18 * MoreAction.entries.lastIndex)
+        val rows = remember(columns) { MoreAction.entries.chunked(columns) }
         val height = ((maxHeight - gap * (rows.size + 2)) / rows.size).coerceIn(100.dp, 132.dp)
         val inset = (height * 0.17f).coerceIn(14.dp, 21.dp)
         val shape = RoundedCornerShape(25.dp)
@@ -139,16 +143,17 @@ private fun ActionGrid(onAction: (MoreAction) -> Unit) {
                     for (action in row) {
                         Column(
                             Modifier.weight(1f).heightIn(min = height).fillMaxHeight()
-                                .pressBounce(pressedScale = 0.965f) { onAction(action) }
-                                .background(colors.composer, shape).border(1.dp, colors.border, shape)
+                                .reveal(delay = action.ordinal * 18, lift = 16.dp, timeline = timeline)
+                                .pressBounce(pressedScale = 0.955f) { onAction(action) }
+                                .background(colors.card, shape)
                                 .padding(inset),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 action.title, fontSize = 17.sp, lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold, color = colors.textPrimary
+                                fontWeight = FontWeight.SemiBold, color = colors.textPrimary
                             )
-                            Image(painterResource(action.icon), contentDescription = null, modifier = Modifier.size(28.dp))
+                            Image(painterResource(action.icon), contentDescription = null, modifier = Modifier.size(32.dp))
                         }
                     }
                 }
@@ -168,7 +173,7 @@ private fun SearchBar(
     val colors = LocalChatColors.current
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val recognition = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    val recognition = rememberLauncherForActivityResult(remember { ActivityResultContracts.StartActivityForResult() }) {
         it.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(onQuery)
     }
     fun startTyping() {
@@ -177,12 +182,12 @@ private fun SearchBar(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 62.dp)
-            .background(colors.composer, CircleShape).border(1.dp, colors.border, CircleShape)
+            .floatingField(focused)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(48.dp).pressBounce { startTyping() }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Search, "搜索聊天", tint = colors.textPrimary, modifier = Modifier.size(28.dp))
+            Icon(ImageVector.vectorResource(R.drawable.oui_des_ic_ab_search), "搜索聊天", tint = if (focused) colors.accent else colors.textPrimary, modifier = Modifier.size(28.dp))
         }
         BasicTextField(
             value = query,

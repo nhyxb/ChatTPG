@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,7 @@ import com.chatgpt.chattpg.data.SampleMedia
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.AttachmentKind
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.reveal
 
 @Composable
 fun MessageAttachments(
@@ -105,9 +107,8 @@ fun FileAttachmentCard(attachment: Attachment, onClick: () -> Unit, modifier: Mo
     Row(
         modifier = modifier
             .widthIn(min = 200.dp, max = 286.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(colors.card)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -120,11 +121,11 @@ fun FileAttachmentCard(attachment: Attachment, onClick: () -> Unit, modifier: Mo
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.composer),
+                .clip(CircleShape)
+                .background(colors.selection),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -162,6 +163,7 @@ fun ComposerAttachmentTray(
         items(attachments, key = { it.id }) { att ->
             Box(
                 modifier = Modifier
+                    .animateItem()
                     .height(78.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.composer)
@@ -235,9 +237,9 @@ fun FilePreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .reveal()
+                .clip(RoundedCornerShape(26.dp))
                 .background(colors.card)
-                .border(1.dp, colors.border, RoundedCornerShape(24.dp))
                 .padding(18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,7 +251,7 @@ fun FilePreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
                     modifier = Modifier
                         .size(32.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(colors.composer)
+                        .background(colors.inset)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
@@ -258,10 +260,11 @@ fun FilePreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             if (attachment.name.endsWith(".md") && content != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModeChip("渲染预览", !showMarkdown, onClick = { showMarkdown = false })
-                    ModeChip("原文", showMarkdown, onClick = { showMarkdown = true })
-                }
+                RoundedTabs(
+                    options = listOf("渲染预览", "原文"),
+                    selectedIndex = if (showMarkdown) 1 else 0,
+                    onSelect = { showMarkdown = it == 1 }
+                )
                 Spacer(Modifier.height(10.dp))
             }
             Box(
@@ -281,20 +284,4 @@ fun FilePreviewDialog(attachment: Attachment, onDismiss: () -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = LocalChatColors.current
-    Text(
-        text = label,
-        color = if (selected) colors.background else colors.textPrimary,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) colors.textPrimary else colors.composer)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    )
 }

@@ -8,10 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -39,8 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +67,8 @@ import com.chatgpt.chattpg.ui.settings.SettingsDetailScreen
 import com.chatgpt.chattpg.ui.settings.SettingsHomeScreen
 import com.chatgpt.chattpg.ui.theme.ChatTheme
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
+import com.chatgpt.chattpg.ui.theme.OneUiStandard
 import com.chatgpt.chattpg.util.TtsHelper
 import kotlinx.coroutines.launch
 
@@ -92,7 +94,8 @@ fun AppRoot() {
         onDispose { tts.shutdown() }
     }
 
-    val darkTheme = when (state.settings.themeMode) {
+    val settings = state.settings
+    val darkTheme = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -148,24 +151,24 @@ fun AppRoot() {
     LaunchedEffect(state.activeMessages.lastOrNull()?.status) {
         val last = state.activeMessages.lastOrNull()
         if (state.settings.autoSpeakReplies && last?.role == MessageRole.ASSISTANT && last.status == MessageStatus.DONE && last.content.isNotBlank()) {
-            tts.speak(last.id, last.content, state.settings.voiceSpeed, state.settings.voicePitch)
+            tts.speak(last.id, last.content, settings.voiceSpeed, settings.voicePitch)
         }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
+        contract = remember { ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8) }
     ) { uris ->
         if (uris.isNotEmpty()) vm.importImageUris(context, uris)
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
+        contract = remember { ActivityResultContracts.OpenMultipleDocuments() }
     ) { uris ->
         if (uris.isNotEmpty()) vm.importFileUris(context, uris)
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
+        contract = remember { ActivityResultContracts.TakePicturePreview() }
     ) { bitmap ->
         if (bitmap != null) vm.addCapturedBitmap(context, bitmap) else showSnack("未获取到照片")
     }
@@ -185,11 +188,12 @@ fun AppRoot() {
                 targetState = currentRoute,
                 transitionSpec = {
                     val direction = if (isBackTransition) -1 else 1
-                    val enter = slideInHorizontally(tween(280, easing = LinearOutSlowInEasing)) {
+                    val enter = slideInHorizontally(tween(345, easing = OneUiEmphasized)) {
                         direction * it / 5
                     }
-                    val exit = slideOutHorizontally(tween(180)) { -direction * it / 9 }
-                    ((enter + fadeIn(tween(210, 20, LinearOutSlowInEasing))) togetherWith
+                    val exit = slideOutHorizontally(tween(200, easing = OneUiStandard)) { -direction * it / 9 }
+                    val lift = scaleIn(tween(345, easing = OneUiEmphasized), initialScale = 0.96f)
+                    ((enter + lift + fadeIn(tween(200, 15, OneUiStandard))) togetherWith
                         (exit + fadeOut(tween(155)))).using(null)
                 },
                 label = "routeTransition",
@@ -289,7 +293,7 @@ fun AppRoot() {
                                         onImageViewer = { imgs, idx -> imageViewer = imgs to idx },
                                         onPreviewFile = { att -> previewFile = att },
                                         onSpeakMessage = { msg ->
-                                            tts.speak(msg.id, msg.content, state.settings.voiceSpeed, state.settings.voicePitch)
+                                            tts.speak(msg.id, msg.content, settings.voiceSpeed, settings.voicePitch)
                                         },
                                         onStopSpeak = { tts.stop() },
                                         onToast = { msg -> showSnack(msg) },
@@ -330,8 +334,8 @@ fun AppRoot() {
                                 tts.speak(
                                     "voice_preview",
                                     "你好，我是你的智能助手。今天想聊些什么？很高兴在这里见到你。",
-                                    state.settings.voiceSpeed,
-                                    state.settings.voicePitch
+                                    settings.voiceSpeed,
+                                    settings.voicePitch
                                 )
                             },
                             onShareExport = {
@@ -353,9 +357,9 @@ fun AppRoot() {
                     .padding(bottom = 92.dp, start = 24.dp, end = 24.dp)
             ) { data ->
                 Snackbar(
-                    containerColor = colors.composer,
-                    contentColor = colors.textPrimary,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                    containerColor = if (colors.isDark) colors.inset else colors.textPrimary,
+                    contentColor = androidx.compose.ui.graphics.Color.White,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp)
                 ) {
                     Text(data.visuals.message, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
@@ -412,8 +416,8 @@ fun AppRoot() {
             if (voiceOverlayOpen) {
                 VoiceOverlay(
                     tts = tts,
-                    voiceName = state.settings.voiceName,
-                    voiceSpeed = state.settings.voiceSpeed,
+                    voiceName = settings.voiceName,
+                    voiceSpeed = settings.voiceSpeed,
                     onDismiss = {
                         voiceOverlayOpen = false
                         tts.stop()

@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -24,6 +24,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -89,6 +90,7 @@ fun DrawerContainer(
         }
     }
 
+    val colors = LocalChatColors.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         val widthPx = (constraints.maxWidth * DrawerWidthFraction).coerceAtLeast(1f)
         Box(
@@ -142,14 +144,19 @@ fun DrawerContainer(
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     translationX = widthPx * progress * 0.08f
+                    scaleX = 1f - progress * 0.035f
+                    scaleY = scaleX
                 }.then(if (drawerOpen) Modifier.clearAndSetSemantics { } else Modifier)
             ) { content() }
 
             if (drawerOpen || visible) {
                 Box(
                     Modifier.fillMaxSize()
-                        .graphicsLayer { alpha = progress * 0.52f }
-                        .background(Color.Black)
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = progress
+                        }
+                        .background(colors.scrim)
                         .clickable(interactionSource = null, indication = null, onClickLabel = "关闭侧栏") {
                             changeOpen(false)
                         }
@@ -157,7 +164,7 @@ fun DrawerContainer(
                 Box(
                     Modifier.fillMaxWidth(DrawerWidthFraction).fillMaxHeight()
                         .graphicsLayer { translationX = (progress - 1f) * size.width }
-                        .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
+                        .clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp))
                 ) {
                     drawerContent { changeOpen(false) }
                 }

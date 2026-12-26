@@ -9,12 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -26,12 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.AppSettings
 import com.chatgpt.chattpg.data.model.BuiltInModels
 import com.chatgpt.chattpg.data.model.ThemeMode
+import com.chatgpt.chattpg.ui.components.OneUiCheck
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
@@ -158,11 +156,11 @@ private fun CustomizePage(
                             )
                             onToast("已保存个性化设置，新对话将应用此偏好")
                         }
-                        .background(LocalChatColors.current.textPrimary, androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(LocalChatColors.current.primaryButton, androidx.compose.foundation.shape.RoundedCornerShape(50))
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("保存个性设置", color = LocalChatColors.current.background, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("保存个性设置", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -258,7 +256,7 @@ private fun GeneralPage(
                     showDivider = idx < BuiltInModels.lastIndex,
                     trailing = {
                         if (settings.selectedModel == model.name) {
-                            Icon(Icons.Rounded.Check, contentDescription = "已选择", tint = LocalChatColors.current.accent)
+                            OneUiCheck()
                         }
                     },
                     onClick = { update(settings.copy(selectedModel = model.name)) }
@@ -283,7 +281,7 @@ private fun UsagePage(todayCount: Int, onBack: () -> Unit, onToast: (String) -> 
                     progress = { (todayCount / 60f).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(8.dp),
                     color = LocalChatColors.current.accent,
-                    trackColor = LocalChatColors.current.composer
+                    trackColor = LocalChatColors.current.inset
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("已汇总同步设备的发送次数。60 条为演示额度，实际限额由上游决定。", color = LocalChatColors.current.textSecondary, fontSize = 13.sp)
@@ -320,7 +318,7 @@ private fun VoiceSettingsPage(settings: AppSettings, update: (AppSettings) -> Un
                     showChevron = false,
                     showDivider = idx < voices.lastIndex,
                     trailing = {
-                        if (settings.voiceName == name) Icon(Icons.Rounded.Check, contentDescription = null, tint = LocalChatColors.current.accent)
+                        if (settings.voiceName == name) OneUiCheck()
                     },
                     onClick = { update(settings.copy(voiceName = name)) }
                 )

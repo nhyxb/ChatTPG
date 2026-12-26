@@ -60,16 +60,22 @@ class ConversationStore(private val context: Context) {
         withContext(Dispatchers.IO) {
             if (file.exists()) {
                 val loaded = json.decodeFromString(ListSerializer(Conversation.serializer()), file.readText(Charsets.UTF_8))
+                // Most launches have a clean cache. Only rewrite if an interrupted reply needs repair.
+                fun ChatMessage.isPending() = status == MessageStatus.THINKING ||
+                    status == MessageStatus.STREAMING || status == MessageStatus.SENDING
+                var changed = false
                 val sanitized = loaded.map { conv ->
+                    if (conv.messages.none { it.isPending() }) return@map conv
+                    changed = true
                     conv.copy(
                         messages = conv.messages.mapNotNull { m ->
-                            if (m.status == MessageStatus.THINKING || m.status == MessageStatus.STREAMING || m.status == MessageStatus.SENDING) {
+                            if (m.isPending()) {
                                 if (m.content.isBlank() && m.attachments.isEmpty()) null else m.copy(status = MessageStatus.DONE)
                             } else m
                         }
                     )
                 }
-                writeInternal(sanitized)
+                if (changed) writeInternal(sanitized)
                 return@withContext sanitized
             }
             emptyList()

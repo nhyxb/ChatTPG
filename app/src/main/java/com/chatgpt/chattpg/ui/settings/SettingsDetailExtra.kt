@@ -1,8 +1,6 @@
 package com.chatgpt.chattpg.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,17 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.SampleMedia
 import com.chatgpt.chattpg.data.model.AppSettings
 import com.chatgpt.chattpg.ui.chat.ChatUiState
 import com.chatgpt.chattpg.ui.chat.ChatViewModel
-import com.chatgpt.chattpg.ui.components.ShimmerText
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +78,7 @@ fun AccountPage(settings: AppSettings, update: (AppSettings) -> Unit, onBack: ()
         SettingsGroupCard {
             Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(52.dp).clip(CircleShape).background(LocalChatColors.current.composer),
+                    modifier = Modifier.size(52.dp).clip(CircleShape).background(LocalChatColors.current.selection),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.Person, contentDescription = null, tint = LocalChatColors.current.textPrimary, modifier = Modifier.size(28.dp))
@@ -166,8 +161,7 @@ fun StoragePage(onBack: () -> Unit, onToast: (String) -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(50))
-                .background(LocalChatColors.current.card)
-                .border(1.dp, LocalChatColors.current.border, CircleShape)
+                .background(LocalChatColors.current.selection)
                 .pressBounce {
                     scope.launch(Dispatchers.IO) {
                         val freed = SampleMedia.clearAppCache(context)
@@ -180,7 +174,7 @@ fun StoragePage(onBack: () -> Unit, onToast: (String) -> Unit) {
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text("清理临时缓存", color = LocalChatColors.current.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("清理临时缓存", color = LocalChatColors.current.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -263,7 +257,7 @@ fun DataPage(
             text = { Text("将永久删除本机和服务端的历史记录，并同步至其他设备。", color = LocalChatColors.current.textSecondary) },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; onClearAll() }) {
-                    Text("确认删除", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                    Text("确认删除", color = LocalChatColors.current.error, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

@@ -1,15 +1,13 @@
 package com.chatgpt.chattpg.ui.chat
 
-import android.widget.Toast
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,26 +24,25 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,28 +61,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chatgpt.chattpg.R
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.MessageStatus
-import com.chatgpt.chattpg.R
 import com.chatgpt.chattpg.ui.components.FilePreviewDialog
 import com.chatgpt.chattpg.ui.components.MarkdownContent
 import com.chatgpt.chattpg.ui.components.MessageAttachments
 import com.chatgpt.chattpg.ui.components.ShimmerText
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
+import com.chatgpt.chattpg.ui.theme.reveal
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -134,7 +132,7 @@ fun MessageItem(
                     Box(
                         modifier = Modifier
                             .widthIn(max = 308.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(24.dp, 24.dp, 8.dp, 24.dp))
                             .background(colors.userBubble)
                             .combinedClickable(
                                 onClick = {},
@@ -172,7 +170,7 @@ fun MessageItem(
                         Icon(
                             painter = painterResource(R.drawable.ic_launcher_foreground),
                             contentDescription = null,
-                            tint = colors.textPrimary,
+                            tint = colors.accent,
                             modifier = Modifier.size(24.dp).scale(1.65f)
                         )
                         Spacer(Modifier.width(10.dp))
@@ -245,38 +243,37 @@ fun MessageItem(
                             .padding(top = 10.dp)
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF2A1619))
-                            .border(1.dp, Color(0xFF5A282E), RoundedCornerShape(16.dp))
+                            .background(colors.error.copy(alpha = 0.12f))
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFFFF8088), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = colors.error, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("回复中断或连接失败", color = Color(0xFFFFC2C6), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("回复中断或连接失败", color = colors.error, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(message.errorMessage ?: "未知错误", color = Color(0xFFE8AEB3), fontSize = 12.5.sp, lineHeight = 18.sp)
+                        Text(message.errorMessage ?: "未知错误", color = colors.textSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "重试",
-                                color = Color.White,
+                                color = colors.error,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF4A2228))
+                                    .background(colors.card)
                                     .pressBounce { onRegenerate() }
                                     .padding(horizontal = 16.dp, vertical = 7.dp)
                             )
                             Text(
                                 text = "本次用模拟回复",
-                                color = Color(0xFF90D5FF),
+                                color = colors.accent,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color(0xFF16303F))
+                                    .background(colors.selection)
                                     .pressBounce { onSwitchMockAndRetry() }
                                     .padding(horizontal = 16.dp, vertical = 7.dp)
                             )
@@ -286,7 +283,7 @@ fun MessageItem(
 
                 if (message.status == MessageStatus.DONE || message.status == MessageStatus.STOPPED || message.status == MessageStatus.ERROR) {
                     Row(
-                        modifier = Modifier.padding(top = 10.dp),
+                        modifier = Modifier.padding(top = 10.dp).reveal(lift = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -294,7 +291,7 @@ fun MessageItem(
                         ActionIcon(
                             icon = if (justCopied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
                             desc = "复制",
-                            tint = if (justCopied) Color(0xFF4ADE80) else colors.textSecondary
+                            tint = if (justCopied) colors.success else colors.textSecondary
                         ) {
                             clipboard.setText(AnnotatedString(message.content))
                             justCopied = true
@@ -470,6 +467,8 @@ private fun MessageContextSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.card,
+        scrimColor = colors.scrim,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         dragHandle = null
     ) {
         Column(modifier = Modifier.padding(bottom = 28.dp)) {
@@ -479,7 +478,7 @@ private fun MessageContextSheet(
                     .size(width = 36.dp, height = 4.dp)
                     .align(Alignment.CenterHorizontally)
                     .clip(CircleShape)
-                    .background(colors.border)
+                    .background(colors.handle)
             )
             SheetAction(Icons.Rounded.ContentCopy, "复制", onClick = onCopy)
             SheetAction(Icons.Rounded.ContentCopy, "选择文本", onClick = onSelectText)
@@ -491,7 +490,7 @@ private fun MessageContextSheet(
                 SheetAction(Icons.Rounded.Refresh, "重新生成", onClick = onRegenerate)
             }
             SheetAction(Icons.Rounded.Share, "分享", onClick = onShare)
-            SheetAction(Icons.Rounded.Delete, "删除", tint = Color(0xFFFF6B6B), onClick = onDelete)
+            SheetAction(Icons.Rounded.Delete, "删除", tint = colors.error, onClick = onDelete)
         }
     }
 }
@@ -506,7 +505,7 @@ private fun SheetAction(icon: ImageVector, label: String, tint: Color = LocalCha
             .padding(horizontal = 24.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = if (tint == colors.textPrimary) colors.textPrimary else tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = if (tint == colors.textPrimary) colors.accent else tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(18.dp))
         Text(label, color = tint, fontSize = 16.sp)
     }
