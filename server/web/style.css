@@ -1,3 +1,4 @@
+#active.pending:before{background:#ad6000}
 :root{color-scheme:light;--ink:#193849;--muted:#536b77;--accent:#007368;--line:#d6e2e5;--wash:#f0f5f6;font:16px/1.6 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--ink);background:white}
 *{box-sizing:border-box}body,h1,h2,p{margin:0}[hidden]{display:none!important}
 header{border-bottom:1px solid var(--line)}.bar,main{width:min(1060px,92%);margin:auto}

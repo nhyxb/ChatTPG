@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 
 export function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -40,6 +40,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, revision INTEGER, state TEXT);
       INSERT OR IGNORE INTO workspace VALUES(1, 0, '{"conversations":[],"settings":null,"usage":{}}');
       CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, data TEXT);
+      CREATE TABLE IF NOT EXISTS onebot_sessions(chat TEXT PRIMARY KEY, uid INTEGER UNIQUE);
       CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, content BLOB, uploaded INTEGER);`);
   }
   config() {
@@ -50,21 +51,44 @@ export class Store {
     const {token, ...config} = this.config();
     return {...config, hasToken: Boolean(token)};
   }
-  configure({type, endpoint = '', token, model = '', timeoutSeconds = 90}) {
-    requireValue(['MOCK','WEBSOCKET','WEBHOOK','HTTP_LONG_POLL','ASTRBOT'].includes(type), '未知协议');
+  configure({type, endpoint = '', token, model = '', timeoutSeconds = 90, selfId = '10001', replyWaitMs = 1800}) {
+    requireValue(['MOCK','WEBSOCKET','WEBHOOK','HTTP_LONG_POLL','ASTRBOT','ONEBOT_V11'].includes(type), '未知协议');
     requireValue(string(endpoint) && string(model) && integer(timeoutSeconds) && timeoutSeconds >= 5 && timeoutSeconds <= 300, '超时范围为 5 到 300 秒');
     if (type === 'MOCK') endpoint = '';
     else {
       const url = URL.parse(endpoint);
-      const protocols = type === 'WEBSOCKET' ? ['ws:','wss:'] : ['http:','https:'];
+      const protocols = ['WEBSOCKET','ONEBOT_V11'].includes(type) ? ['ws:','wss:'] : ['http:','https:'];
       requireValue(url && protocols.includes(url.protocol) && !url.username && !url.password && !url.hash, '请检查上游地址及协议');
+      if (type === 'ONEBOT_V11') {
+        requireValue(!url.search, 'OneBot 地址不能包含查询参数，请在密钥栏填写令牌');
+        requireValue((string(selfId) || integer(selfId)) && /^[1-9]\d{0,11}$/.test(String(selfId)), '虚拟机器人 ID 应为 1 到 12 位正整数');
+        requireValue(integer(replyWaitMs) && replyWaitMs >= 200 && replyWaitMs <= 30000 &&
+          replyWaitMs < timeoutSeconds * 1000, '分段等待应为 200 到 30000 毫秒且小于总超时');
+      }
     }
     const old = this.config();
     if (token === undefined) token = old.type === type && old.endpoint === endpoint ? old.token : '';
     requireValue(string(token) && !/[\r\n]/.test(token), '密钥格式错误');
-    const data = JSON.stringify({type, endpoint, token: type === 'MOCK' ? '' : token, model, timeoutSeconds});
+    const config = {type, endpoint, token: type === 'MOCK' ? '' : token, model, timeoutSeconds};
+    if (type === 'ONEBOT_V11') {
+      requireValue(/^[\x21-\x7e]*$/.test(token), 'OneBot 密钥不能包含空格或非 ASCII 字符');
+      Object.assign(config, {selfId: String(selfId), replyWaitMs, model: ''});
+    }
+    const data = JSON.stringify(config);
     this.db.prepare('INSERT OR REPLACE INTO config VALUES(1, ?)').run(data);
     return this.publicConfig();
+  }
+  // Use virtual senders outside the normal QQ range. Never let an HTTP caller choose a sender ID.
+  oneBotUser(conversationId) {
+    const chat = hash(conversationId);
+    const row = this.db.prepare('SELECT uid FROM onebot_sessions WHERE chat=?').get(chat);
+    if (row) return row.uid;
+    const uid = randomInt(100000000000000, 300000000000000);
+    this.db.prepare('INSERT INTO onebot_sessions VALUES(?,?)').run(chat, uid);
+    return uid;
+  }
+  forgetOneBotUser(uid) {
+    this.db.prepare('DELETE FROM onebot_sessions WHERE uid=?').run(uid);
   }
   revision() { return this.db.prepare('SELECT revision FROM workspace WHERE id=1').get().revision; }
   read() {

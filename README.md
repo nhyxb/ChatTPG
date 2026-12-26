@@ -24,7 +24,7 @@
 ### 服务端
 
 - **多设备同步**：会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的用量，在连接同一服务端的设备间共享。
-- **五种上游**：模拟回复、WebSocket、Webhook（同步响应或 SSE）、HTTP 长轮询、AstrBot OpenAPI。
+- 支持六种上游，包括模拟回复、WebSocket、Webhook（同步响应或 SSE）、HTTP 长轮询、AstrBot OpenAPI 和 OneBot v11 反向 WebSocket。
 - **WebUI**：切换上游、保存密钥、发送测试消息、查看会话记录。
 - **轻量依赖**：Node.js 内置 SQLite 存储，附件按 SHA-256 去重，运行时只依赖 `ws`。
 - **令牌鉴权**：客户端令牌与管理令牌分离；仅本机回环访问时可不设令牌。
@@ -46,8 +46,8 @@ flowchart LR
 | `app/src/main/java/com/chatgpt/chattpg/data/` | 数据模型、本地存储、服务端同步与三方合并 |
 | `app/src/main/java/com/chatgpt/chattpg/transport/` | 服务端传输与本地模拟传输 |
 | `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`settings`、`components`（Markdown、附件）、`navigation` |
-| `server/` | Node.js 服务端：`main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`web/`（WebUI） |
-| `server/PROTOCOLS.md` | 五种上游的请求与响应约定 |
+| `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）和 `web/`（WebUI） |
+| `server/PROTOCOLS.md` | 六种上游的请求与响应约定 |
 | `docs/screenshots/` | README 截图 |
 
 | | 技术 |
@@ -113,7 +113,11 @@ export CHATTPG_CLIENT_TOKEN='<与服务端一致的客户端令牌>'
 
 在 WebUI 点击「管理令牌」输入管理令牌，进入「上游接入」，选择协议，填写可信的完整接口地址、可选的模型标识和密钥，保存后发送测试消息。测试消息不会写入聊天历史。切换地址或协议时要重新填写密钥，服务端只保留一套生效的上游配置。
 
-AstrBot 使用 `/api/v1/chat`，例如 `http://127.0.0.1:6185/api/v1/chat`。这里的回环地址指运行本服务的主机。在 AstrBot 的「设置 → OpenAPI」创建仅带 `chat` 权限的 API Key，输入原始密钥和对应提供商支持的模型 ID。通用上游只收到文件元数据及 `blob:` 引用，AstrBot 只收到文本，附件原件不会自动转交第三方解析。各协议的请求与响应约定见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
+**AstrBot OpenAPI** 使用 `/api/v1/chat`，例如 `http://127.0.0.1:6185/api/v1/chat`。在 AstrBot 的「设置 → OpenAPI」创建仅带 `chat` 权限的 API Key，输入原始密钥和对应提供商支持的模型 ID。
+
+**OneBot v11** 让 ChatTPG 以虚拟私聊身份使用 AstrBot 的模型、人格和插件。先在 AstrBot 新增 OneBot v11（aiocqhttp）反向 WebSocket 适配器，设置独立访问令牌。同机部署时可只监听 `127.0.0.1:6199`。在 ChatTPG 的「上游接入」选择「OneBot v11」，填入 `ws://127.0.0.1:6199/ws` 和相同的令牌。保存并等到「已连接」后，发送 `/sid` 检查私聊身份。测试消息可能保存在 AstrBot。
+
+切换协议会保留 ChatTPG 的聊天记录，AstrBot 端会启用独立的私聊上下文。上述回环地址指运行 ChatTPG 服务端的主机。通用上游只收到文件元数据及 `blob:` 引用，两种 AstrBot 接入方式只转发文字。配置、分段回复和限制见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
 
 ## 服务端
 
@@ -126,6 +130,7 @@ AstrBot 使用 `/api/v1/chat`，例如 `http://127.0.0.1:6185/api/v1/chat`。这
 | `WEBHOOK` | POST 一次，接收同步 JSON、纯文本或 SSE 流。 |
 | `HTTP_LONG_POLL` | 首次 POST 后按请求编号和游标持续拉取。 |
 | `ASTRBOT` | AstrBot 官方 OpenAPI，只转发文本。 |
+| `ONEBOT_V11` | 维持一条反向 WebSocket 连接，每个会话对应一个虚拟私聊用户，按回复消息分段返回文字。 |
 
 `timeoutSeconds` 为单个请求的总时限，范围 5 到 300 秒。没有收到任何文本、网络或协议出错时直接报错，不自动重试或回退到模拟模式。
 

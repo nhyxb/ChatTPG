@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 const types = {
+  ONEBOT_V11:['OneBot v11','ChatTPG 主动连接 AstrBot，按会话模拟独立的文字私聊。模型、人格和插件由 AstrBot 管理。','ws://127.0.0.1:6199/ws','M8 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3m8-16h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M7 12h10m-4-4 4 4-4 4'],
   MOCK:['模拟回复','不调用外部服务。可以用它检查手机、服务端和消息流是否连通。','','M4 4h16v13H9l-5 4z M8 9h8m-8 4h4'],
   WEBSOCKET:['WebSocket','建立连接后发送 JSON，按消息帧接收文本增量。','wss://example.org/ws','M3 8h17l-4-4m5 12H4l4 4'],
   WEBHOOK:['Webhook','向接口发送一次 POST 请求，接收 JSON、纯文本或 SSE 流。','https://example.org/webhook','M12 8a3 3 0 1 0-.1 0M6 20a3 3 0 1 0-.1 0M18 20a3 3 0 1 0-.1 0M8 14l3-6m2 0 3 6m-7 3h6'],
@@ -40,10 +41,17 @@ function page(setup) {
   $('connect').setAttribute('aria-current',setup);
   $('history').setAttribute('aria-current',!setup);
 }
+function showStatus(saved) {
+  const labels = {online:'已连接',connecting:'连接中',reconnecting:'重连中'};
+  const status = labels[saved.oneBotStatus];
+  $('active').textContent = status ? `OneBot v11 · ${status}` : `已启用 ${types[saved.type][0]}`;
+  $('active').classList.toggle('pending', Boolean(status && saved.oneBotStatus !== 'online'));
+}
 function choose(type) {
   selected = type;
   const [title, hint, example] = types[type];
   const saved = type === config.type;
+  const onebot = type === 'ONEBOT_V11';
   const existing = saved && config.hasToken;
   for (const option of $('types').children) option.setAttribute('aria-pressed', option.dataset.type === type);
   $('protocol').textContent = title;
@@ -51,16 +59,26 @@ function choose(type) {
   $('remote').hidden = type === 'MOCK';
   $('endpoint').required = type !== 'MOCK';
   $('endpoint').placeholder = example;
-  $('endpoint').value = saved ? config.endpoint : '';
+  $('endpointLabel').textContent = onebot ? 'AstrBot 反向 WebSocket 地址' : '上游接口地址';
+  $('tokenLabel').textContent = onebot ? 'OneBot 访问令牌' : '上游密钥';
+  $('endpoint').value = saved ? config.endpoint : onebot ? example : '';
   $('token').value = '';
   $('token').placeholder = existing ? '留空保留原密钥，修改地址后需重新输入' : '按需填写，不含 Bearer 前缀';
   $('model').value = saved ? config.model : '';
+  $('modelField').hidden = onebot;
+  $('botField').hidden = $('selfId').disabled = !onebot;
+  $('waitField').hidden = $('replyWaitMs').disabled = !onebot;
+  $('selfId').value = config.selfId ?? '10001';
+  $('replyWaitMs').value = config.replyWaitMs ?? 1800;
   $('timeout').value = config.timeoutSeconds;
   $('clearBox').hidden = !existing;
   $('clear').checked = false;
   $('save').textContent = saved ? '保存配置' : '保存并启用';
-  $('active').textContent = `已启用 ${types[config.type][0]}`;
-  $('testHint').textContent = `通过已保存的${types[config.type][0]}发送，测试内容不加入会话记录。`;
+  showStatus(config);
+  $('testHint').textContent = config.type === 'ONEBOT_V11'
+    ? '通过已启用的 OneBot v11 发送。可用 /sid 检查私聊身份，测试消息可能保存在 AstrBot。'
+    : `通过已保存的${types[config.type][0]}发送，测试内容不加入会话记录。`;
+  $('prompt').value = config.type === 'ONEBOT_V11' ? '/sid' : '你好，请用一句话介绍自己。';
   $('reply').hidden = true;
 }
 for (const [type,[name,,,path]] of Object.entries(types)) {
@@ -89,6 +107,11 @@ $('auth').onsubmit = action(async () => {
 $('reset').onclick = action(setup);
 $('config').onsubmit = action(async () => {
   const body = {type:selected,endpoint:$('endpoint').value.trim(),model:$('model').value.trim(),timeoutSeconds:Number($('timeout').value)};
+  if (selected === 'ONEBOT_V11') {
+    body.selfId = $('selfId').value.trim();
+    body.replyWaitMs = Number($('replyWaitMs').value);
+    if (body.replyWaitMs >= body.timeoutSeconds * 1000) throw Error('分段等待必须短于总超时');
+  }
   if ($('clear').checked) body.token = '';
   else if ($('token').value) body.token = $('token').value;
   config = await (await api('config',body)).json();
@@ -167,3 +190,20 @@ async function history() {
 $('filter').oninput = draw;
 $('history').onclick = $('refresh').onclick = action(history);
 await action(setup)();
+// Refresh only connection status so polling never overwrites unsaved edits.
+setInterval(async () => {
+  if (document.hidden || $('setup').hidden || config?.type !== 'ONEBOT_V11' || $('login').open) return;
+  const snapshot = config;
+  try {
+    const latest = await (await api('config')).json();
+    if (config === snapshot && latest.type === config.type) {
+      config.oneBotStatus = latest.oneBotStatus;
+      showStatus(config);
+    }
+  } catch {
+    if (config === snapshot) {
+      $('active').textContent = '无法获取连接状态';
+      $('active').classList.add('pending');
+    }
+  }
+}, 4000);

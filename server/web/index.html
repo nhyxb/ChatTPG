@@ -21,11 +21,16 @@
         <form id="config">
           <h2 id="protocol"></h2><p id="hint"></p>
           <div id="remote">
-            <label>上游接口地址<input type="url" id="endpoint" autocomplete="off"></label>
-            <label>上游密钥<input id="token" type="password" autocomplete="new-password"></label>
+            <label><span id="endpointLabel">上游接口地址</span><input type="url" id="endpoint" autocomplete="off"></label>
+            <label><span id="tokenLabel">上游密钥</span><input id="token" type="password" autocomplete="new-password"></label>
             <label class="check" id="clearBox"><input type="checkbox" id="clear">清除已保存的密钥</label>
-            <div class="pair"><label>模型或代理标识<input id="model" placeholder="留空使用客户端选择"></label>
+            <div class="pair"><label id="modelField">模型或代理标识<input id="model" placeholder="留空使用客户端选择"></label>
+            <label id="botField" hidden>虚拟机器人 ID<input id="selfId" inputmode="numeric" pattern="[1-9][0-9]{0,11}" maxlength="12" required disabled></label>
             <label>超时（秒）<input id="timeout" type="number" required min="5" max="300"></label></div>
+            <div id="waitField" hidden>
+              <label>分段等待（毫秒）<input id="replyWaitMs" type="number" min="200" max="30000" required disabled></label>
+              <p>收到一条回复后继续等候下一段。如果 AstrBot 启用了分段回复，请设为略长于最长分段间隔。</p>
+            </div>
           </div>
           <div class="actions"><button class="primary" id="save">保存并启用</button><button type="button" id="reset">还原配置</button></div>
         </form>

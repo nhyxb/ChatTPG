@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
+import { OneBotError } from './onebot.mjs';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -196,7 +197,11 @@ async function* socketChat(url, headers, payload, signal) {
   }
 }
 
-async function* generate(config, request, signal) {
+async function* generate(config, request, signal, onebot) {
+  if (config.type === 'ONEBOT_V11') {
+    if (!onebot) throw new UpstreamError('OneBot 未启用');
+    return yield* onebot.chat(request, signal);
+  }
   if (config.type === 'MOCK') {
     yield '【模拟回复】';
     await delay(50, undefined, { signal });
@@ -224,7 +229,7 @@ async function* generate(config, request, signal) {
   }
 }
 
-export async function* complete(config, request, signal) {
+export async function* complete(config, request, signal, onebot) {
   const ms = config.timeoutSeconds * 1000;
   if (!Number.isFinite(ms) || ms <= 0 || ms > 2_147_483_647) throw new UpstreamError('上游超时配置错误');
   const deadline = new AbortController();
@@ -233,7 +238,7 @@ export async function* complete(config, request, signal) {
   try {
     combined.throwIfAborted();
     let emitted = false;
-    for await (const text of generate(config, request, combined)) {
+    for await (const text of generate(config, request, combined, onebot)) {
       combined.throwIfAborted();
       emitted = true;
       yield text;
@@ -243,7 +248,7 @@ export async function* complete(config, request, signal) {
   } catch (err) {
     if (signal?.aborted) throw new DOMException('上游请求已取消', 'AbortError');
     if (deadline.signal.aborted) throw new DOMException('上游请求超时', 'TimeoutError');
-    if (err instanceof UpstreamError) throw err;
+    if (err instanceof UpstreamError || err instanceof OneBotError) throw err;
     throw new UpstreamError('上游连接或读取失败');
   } finally {
     clearTimeout(timer);

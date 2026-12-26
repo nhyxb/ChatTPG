@@ -1,10 +1,10 @@
 # 服务端到上游的协议
 
-`upstream.mjs` 导出 `async function* complete(config, request, signal)`，每次产出一个非空的文本增量。调用者按顺序直接拼接，不加分隔符。没有收到任何文本、网络或协议出错时抛异常，不自动重试或回退到模拟模式。运行环境为 Node.js ≥ 22.13 和 `ws` 8；在 `server` 目录用 `node --test upstream.test.mjs` 跑本地仿真测试，不需要真实密钥。
+`upstream.mjs` 导出 `async function* complete(config, request, signal, onebot)`，仅 OneBot 模式需要服务端传入共享的 `onebot` 实例。每次产出一个非空的文本增量，调用者按顺序直接拼接。没有收到任何文本、网络或协议出错时抛异常，不自动重发请求或回退到模拟模式。运行环境为 Node.js ≥ 22.13 和 `ws` 8。在 `server` 目录用 `node --test` 跑本地仿真测试，不需要真实密钥。
 
 - `config`：`type`、`endpoint`（完整接口 URL，不会自动补路径）、`token`（只填原始值）、`model`（非空时覆盖请求模型）、`timeoutSeconds`（整个请求的秒数，包括握手、读取、轮询和等待）。
 - `request`：`conversation_id`、`message_id`、`prompt`、`model`、`system_instruction`、`history: [{role, content}]`、`attachments: [{name, mimeType, uri}]`。
-- `signal`：调用方的 `AbortSignal`。取消抛 `AbortError`，超时抛 `TimeoutError`。中断只保证本端停止读取和断开连接，不能保证上游停止后台任务。错误不透传响应体、关闭原因、URL、密钥或请求内容。
+- 调用方通过 `signal` 传入 `AbortSignal`。取消抛 `AbortError`，超时抛 `TimeoutError`。中断只保证本端停止接收本次回复，不能保证上游停止后台任务。错误不透传响应体、关闭原因、URL、密钥或请求内容。
 - HTTP 和 WebSocket 都拒绝重定向。只填写可信的上游地址，生产环境使用 HTTPS/WSS，勿把凭据放在 URL 中。普通 HTTP 响应和单条 WebSocket 消息上限为 4 MiB，SSE 按事件限制缓冲。
 
 ## AstrBot 官方 OpenAPI（`ASTRBOT`）
@@ -31,6 +31,31 @@
 - 成功响应为 `text/event-stream`。提取 `{"type":"plain","data":"你好"}` 的字符串 `data`，过滤推理、工具调用/结果、统计与其他非正文事件。`complete` 可能携带已经发送过的汇总文本，不重复输出，也不作为整个请求结束。`type: end` 结束，`type: error` 抛错；缺少结束标记的提前断流按失败处理。
 
 官方依据（固定版本）：[中文接入文档](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/docs/zh/dev/openapi.md) · [ChatRequest 与权限](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/openspec/openapi-v1.yaml) · [身份与会话校验](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/dashboard/services/open_api_service.py) · [SSE 封装](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/dashboard/services/chat_service.py) · [正文和结束事件](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/platform/sources/webchat/webchat_event.py)。
+
+## OneBot v11 反向 WebSocket（`ONEBOT_V11`）
+
+ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器。每次对话模拟一条好友私聊消息，无需真实 QQ 账号。支持文字私聊和相关查询，不提供群聊、主动推送或真实账号操作。
+
+同机部署时，给 AstrBot 单独新增一个适配器，绑定 `127.0.0.1`，端口设为 `6199`，生成独立的反向 WebSocket 令牌。将下方占位符替换为该令牌。跨主机部署请使用受信任的 `wss://` 地址。地址要带完整路径，不能带查询参数。
+
+```json
+{
+  "type": "ONEBOT_V11",
+  "endpoint": "ws://127.0.0.1:6199/ws",
+  "token": "<OneBot 访问令牌>",
+  "selfId": "10001",
+  "replyWaitMs": 1800,
+  "timeoutSeconds": 90
+}
+```
+
+- `selfId` 是 1 到 12 位的正整数，同一 AstrBot 实例上的不同机器人应使用不同 ID。握手发送 `X-Self-ID`、`X-Client-Role: Universal`，配置令牌时使用 `Authorization: Bearer <token>`。服务端维持共享连接，每 15 秒发心跳，断线后自动重连，已发出的消息不会重放。
+- 每个 `conversation_id` 对应一个随机生成的虚拟用户 ID。映射保存在 SQLite，重启服务后继续生效。不同会话可并发，同一会话一次只能等待一条请求。切换自 OpenAPI 时，AstrBot 会从新的私聊上下文开始。
+- 只发送当前 `prompt` 的文本消息段。模型、人格、历史和插件由 AstrBot 管理。不会传入本地历史、系统提示或附件，纯附件请求会报错。收到非文本内容时显示「[非文本消息]」。
+- 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。请留出足够的总超时，并将分段等待设得略长于 AstrBot 的分段间隔。过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
+- 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。
+
+可在 WebUI 发送 `/sid` 核对身份。若连接在线却无回复，检查 AstrBot 的唤醒前缀、白名单和适配器配置。WebUI 测试消息不写入 ChatTPG 聊天记录，但可能保存在 AstrBot。协议参考 [反向 WebSocket](https://github.com/botuniverse/onebot-11/blob/master/communication/ws-reverse.md)、[私聊消息事件](https://github.com/botuniverse/onebot-11/blob/master/event/message.md) 和 [OneBot 公共 API](https://github.com/botuniverse/onebot-11/blob/master/api/public.md)。
 
 ## 通用适配器
 
