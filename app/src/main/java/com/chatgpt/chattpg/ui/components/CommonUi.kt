@@ -1,9 +1,7 @@
 package com.chatgpt.chattpg.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -42,7 +40,7 @@ import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 fun Modifier.pressBounce(
     enabled: Boolean = true,
-    pressedScale: Float = 0.92f,
+    pressedScale: Float = 0.94f,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
@@ -50,7 +48,7 @@ fun Modifier.pressBounce(
     val haptics = LocalHapticFeedback.current
     val scale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (pressed) tween(85) else spring(dampingRatio = 0.8f, stiffness = 620f),
         label = "pressScale"
     )
     graphicsLayer {
@@ -79,14 +77,13 @@ fun CircleIconButton(
     borderColor: Color = LocalChatColors.current.border,
     shape: Shape = CircleShape
 ) {
-    val colors = LocalChatColors.current
     Box(
         modifier = modifier
             .size(size)
+            .pressBounce(onClick = onClick)
             .clip(shape)
             .background(backgroundColor)
-            .border(1.dp, borderColor, shape)
-            .pressBounce(onClick = onClick),
+            .border(1.dp, borderColor, shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(

@@ -1,6 +1,7 @@
 package com.chatgpt.chattpg.ui.drawer
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,10 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -68,6 +68,7 @@ import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.icons.composePencilIcon
 import com.chatgpt.chattpg.ui.icons.fourCirclesIcon
 import com.chatgpt.chattpg.ui.icons.homeRoundedIcon
+import com.chatgpt.chattpg.ui.more.searchChats
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -75,7 +76,6 @@ import com.chatgpt.chattpg.ui.theme.LocalChatColors
 fun AppDrawerContent(
     conversations: List<Conversation>,
     activeConversationId: String?,
-    openSearchInitially: Boolean,
     onHome: () -> Unit,
     onMore: () -> Unit,
     onSelectConversation: (String) -> Unit,
@@ -88,7 +88,7 @@ fun AppDrawerContent(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalChatColors.current
-    var searchOpen by remember { mutableStateOf(openSearchInitially) }
+    var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -96,24 +96,7 @@ fun AppDrawerContent(
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
 
-    LaunchedEffect(openSearchInitially) {
-        if (openSearchInitially) {
-            searchOpen = true
-            kotlinx.coroutines.delay(250)
-            searchFocus.requestFocus()
-            keyboard?.show()
-        }
-    }
-
-    val filtered = remember(conversations, query) {
-        val list = conversations.filter { !it.archived }.sortedWith(
-            compareByDescending<Conversation> { it.pinned }.thenByDescending { it.updatedAt }
-        )
-        if (query.isBlank()) list else list.filter { conv ->
-            conv.title.contains(query, ignoreCase = true) ||
-                conv.messages.any { it.content.contains(query, ignoreCase = true) }
-        }
-    }
+    val filtered = remember(conversations, query) { conversations.searchChats(query) }
 
     Column(
         modifier = modifier
@@ -124,21 +107,30 @@ fun AppDrawerContent(
                 )
             )
             .statusBarsPadding()
+            .imePadding()
     ) {
-        Spacer(Modifier.height(54.dp))
+        AnimatedVisibility(
+            visible = !searchOpen,
+            enter = expandVertically(tween(200)) + fadeIn(tween(140, 45)),
+            exit = shrinkVertically(tween(175)) + fadeOut(tween(105))
+        ) {
+            Column {
+                Spacer(Modifier.height(42.dp))
 
-        // 顶部导航：主页、更多（按要求不包含 Dot / 瑟琳薇娅）
-        DrawerNavRow(
-            label = "主页",
-            icon = homeRoundedIcon(Color.White, filled = false),
-            onClick = onHome
-        )
-        Spacer(Modifier.height(4.dp))
-        DrawerNavRow(
-            label = "更多",
-            icon = fourCirclesIcon(Color.White),
-            onClick = onMore
-        )
+                // 顶部导航：主页、更多（按要求不包含 Dot / 瑟琳薇娅）
+                DrawerNavRow(
+                    label = "主页",
+                    icon = homeRoundedIcon(Color.White, filled = false),
+                    onClick = onHome
+                )
+                Spacer(Modifier.height(4.dp))
+                DrawerNavRow(
+                    label = "更多",
+                    icon = fourCirclesIcon(Color.White),
+                    onClick = onMore
+                )
+            }
+        }
 
         // 「聊天」标题与可选搜索框
         Row(
@@ -173,13 +165,17 @@ fun AppDrawerContent(
 
         AnimatedVisibility(
             visible = searchOpen,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(tween(175)) + fadeIn(tween(135, 40)),
+            exit = shrinkVertically(tween(155)) + fadeOut(tween(105))
         ) {
+            LaunchedEffect(Unit) {
+                searchFocus.requestFocus()
+                keyboard?.show()
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 6.dp)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF232326))
                     .border(1.dp, Color(0xFF333338), RoundedCornerShape(14.dp))
@@ -215,7 +211,7 @@ fun AppDrawerContent(
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(0.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 110.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 16.dp)
         ) {
             items(filtered, key = { it.id }) { conv ->
                 val isActive = conv.id == activeConversationId
@@ -310,7 +306,7 @@ fun AppDrawerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -320,7 +316,7 @@ fun AppDrawerContent(
                     .clip(CircleShape)
                     .background(colors.accent)
                     .pressBounce(onClick = onNewChat)
-                    .padding(horizontal = 22.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -333,7 +329,8 @@ fun AppDrawerContent(
                 Text(
                     text = "新建",
                     color = Color.White,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
+                    maxLines = 1,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -358,8 +355,6 @@ fun AppDrawerContent(
                                 keyboard?.hide()
                             } else {
                                 searchOpen = true
-                                searchFocus.requestFocus()
-                                keyboard?.show()
                             }
                         },
                     contentAlignment = Alignment.Center

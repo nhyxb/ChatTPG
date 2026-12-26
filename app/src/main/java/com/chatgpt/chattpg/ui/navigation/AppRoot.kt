@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -17,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -31,16 +34,19 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chatgpt.chattpg.data.model.Attachment
+import com.chatgpt.chattpg.data.model.AttachmentKind
 import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.MessageStatus
@@ -49,12 +55,14 @@ import com.chatgpt.chattpg.ui.chat.AttachBottomSheet
 import com.chatgpt.chattpg.ui.chat.ChatScreen
 import com.chatgpt.chattpg.ui.chat.ChatViewModel
 import com.chatgpt.chattpg.ui.chat.ModelBottomSheet
-import com.chatgpt.chattpg.ui.chat.MoreBottomSheet
 import com.chatgpt.chattpg.ui.chat.VoiceOverlay
 import com.chatgpt.chattpg.ui.components.AttachmentImageViewer
 import com.chatgpt.chattpg.ui.components.FilePreviewDialog
 import com.chatgpt.chattpg.ui.drawer.AppDrawerContent
 import com.chatgpt.chattpg.ui.drawer.DrawerContainer
+import com.chatgpt.chattpg.ui.more.LibraryScreen
+import com.chatgpt.chattpg.ui.more.MoreAction
+import com.chatgpt.chattpg.ui.more.MoreScreen
 import com.chatgpt.chattpg.ui.settings.SettingsDetailScreen
 import com.chatgpt.chattpg.ui.settings.SettingsHomeScreen
 import com.chatgpt.chattpg.ui.theme.ChatTheme
@@ -65,6 +73,7 @@ import kotlinx.coroutines.launch
 sealed interface AppRoute {
     data object Chat : AppRoute
     data object Settings : AppRoute
+    data class Library(val kind: AttachmentKind) : AppRoute
     data class SettingDetail(val detailKey: String) : AppRoute
 }
 
@@ -90,9 +99,13 @@ fun AppRoot() {
     }
 
     val routeStack = remember { mutableStateListOf<AppRoute>(AppRoute.Chat) }
+    val focusManager = LocalFocusManager.current
+    var moreSelected by rememberSaveable { mutableStateOf(false) }
     var isBackTransition by remember { mutableStateOf(false) }
 
     fun pushRoute(route: AppRoute) {
+        if (routeStack.last() == route) return
+        focusManager.clearFocus()
         isBackTransition = false
         routeStack.add(route)
     }
@@ -106,6 +119,7 @@ fun AppRoot() {
     }
 
     fun popToChat() {
+        moreSelected = false
         isBackTransition = routeStack.size > 1
         while (routeStack.size > 1) routeStack.removeAt(routeStack.lastIndex)
     }
@@ -113,10 +127,8 @@ fun AppRoot() {
     val currentRoute = routeStack.last()
 
     var drawerOpen by remember { mutableStateOf(false) }
-    var drawerSearchMode by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
-    var showMoreSheet by remember { mutableStateOf(false) }
     var voiceOverlayOpen by remember { mutableStateOf(false) }
     var imageViewer by remember { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
     var previewFile by remember { mutableStateOf<Attachment?>(null) }
@@ -158,8 +170,8 @@ fun AppRoot() {
         if (bitmap != null) vm.addCapturedBitmap(context, bitmap) else showSnack("未获取到照片")
     }
 
-    BackHandler(enabled = currentRoute != AppRoute.Chat && !drawerOpen) {
-        popRoute()
+    BackHandler(enabled = (currentRoute != AppRoute.Chat || moreSelected) && !drawerOpen) {
+        if (!popRoute()) moreSelected = false
     }
 
     ChatTheme(darkTheme = darkTheme, fontScale = state.settings.fontScale) {
@@ -172,13 +184,13 @@ fun AppRoot() {
             AnimatedContent(
                 targetState = currentRoute,
                 transitionSpec = {
-                    if (isBackTransition) {
-                        (slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn())
-                            .togetherWith(slideOutHorizontally(targetOffsetX = { it }) + fadeOut())
-                    } else {
-                        (slideInHorizontally(initialOffsetX = { it }) + fadeIn())
-                            .togetherWith(slideOutHorizontally(targetOffsetX = { -it / 4 }) + fadeOut())
+                    val direction = if (isBackTransition) -1 else 1
+                    val enter = slideInHorizontally(tween(280, easing = LinearOutSlowInEasing)) {
+                        direction * it / 5
                     }
+                    val exit = slideOutHorizontally(tween(180)) { -direction * it / 9 }
+                    ((enter + fadeIn(tween(210, 20, LinearOutSlowInEasing))) togetherWith
+                        (exit + fadeOut(tween(155)))).using(null)
                 },
                 label = "routeTransition",
                 modifier = Modifier.fillMaxSize()
@@ -189,21 +201,20 @@ fun AppRoot() {
                             drawerOpen = drawerOpen,
                             onDrawerOpenChange = { open ->
                                 drawerOpen = open
-                                if (!open) drawerSearchMode = false
+                                if (open) focusManager.clearFocus()
                             },
                             drawerContent = { closeDrawer ->
                                 AppDrawerContent(
                                     conversations = state.conversations,
                                     activeConversationId = state.activeConversationId,
-                                    openSearchInitially = drawerSearchMode,
                                     onHome = {
                                         closeDrawer()
-                                        vm.newChat()
+                                        if (state.activeConversationId != null) vm.newChat()
                                         popToChat()
                                     },
                                     onMore = {
                                         closeDrawer()
-                                        showMoreSheet = true
+                                        moreSelected = true
                                     },
                                     onSelectConversation = { id ->
                                         closeDrawer()
@@ -226,30 +237,78 @@ fun AppRoot() {
                                 )
                             }
                         ) {
-                            ChatScreen(
-                                state = state,
-                                vm = vm,
-                                focusRequester = focusRequester,
-                                isAttachSheetOpen = showAttachSheet,
-                                speakingId = speakingId,
-                                onOpenDrawer = { drawerOpen = true },
-                                onOpenVoice = { voiceOverlayOpen = true },
-                                onOpenAttachSheet = { showAttachSheet = true },
-                                onOpenModelSheet = { showModelSheet = true },
-                                onOpenMore = { showMoreSheet = true },
-                                onImageViewer = { imgs, idx -> imageViewer = imgs to idx },
-                                onPreviewFile = { att -> previewFile = att },
-                                onSpeakMessage = { msg ->
-                                    tts.speak(msg.id, msg.content, state.settings.voiceSpeed, state.settings.voicePitch)
+                            MainTabs(
+                                more = moreSelected,
+                                drawerOpen = drawerOpen,
+                                chatModel = state.settings.selectedModel.takeIf { state.activeMessages.isNotEmpty() },
+                                onTabChange = { more ->
+                                    focusManager.clearFocus()
+                                    moreSelected = more
                                 },
-                                onStopSpeak = { tts.stop() },
-                                onToast = { msg -> showSnack(msg) },
-                                onShareMessage = { msg: ChatMessage ->
-                                    shareText(context, msg.content)
+                                onOpenDrawer = {
+                                    focusManager.clearFocus()
+                                    drawerOpen = true
+                                },
+                                onOpenSettings = { pushRoute(AppRoute.Settings) },
+                                onOpenVoice = { voiceOverlayOpen = true },
+                                onOpenModel = { showModelSheet = true }
+                            ) { more ->
+                                if (more) {
+                                    MoreScreen(
+                                        conversations = state.conversations,
+                                        onAction = { action ->
+                                            when (action) {
+                                                MoreAction.FILES -> pushRoute(AppRoute.Library(AttachmentKind.FILE))
+                                                MoreAction.IMAGES -> pushRoute(AppRoute.Library(AttachmentKind.IMAGE))
+                                                MoreAction.NEW_CHAT -> {
+                                                    vm.newChat()
+                                                    popToChat()
+                                                }
+                                                MoreAction.VOICE -> voiceOverlayOpen = true
+                                                MoreAction.MODEL -> showModelSheet = true
+                                                MoreAction.SYNC -> pushRoute(AppRoute.SettingDetail("transport"))
+                                                MoreAction.CUSTOMIZE -> pushRoute(AppRoute.SettingDetail("customize"))
+                                                MoreAction.DATA -> pushRoute(AppRoute.SettingDetail("data"))
+                                            }
+                                        },
+                                        onOpenChat = { id ->
+                                            vm.selectConversation(id)
+                                            popToChat()
+                                        },
+                                        onToast = ::showSnack
+                                    )
+                                } else {
+                                    ChatScreen(
+                                        state = state,
+                                        vm = vm,
+                                        focusRequester = focusRequester,
+                                        isAttachSheetOpen = showAttachSheet,
+                                        speakingId = speakingId,
+                                        onOpenVoice = { voiceOverlayOpen = true },
+                                        onOpenAttachSheet = { showAttachSheet = true },
+                                        onImageViewer = { imgs, idx -> imageViewer = imgs to idx },
+                                        onPreviewFile = { att -> previewFile = att },
+                                        onSpeakMessage = { msg ->
+                                            tts.speak(msg.id, msg.content, state.settings.voiceSpeed, state.settings.voicePitch)
+                                        },
+                                        onStopSpeak = { tts.stop() },
+                                        onToast = { msg -> showSnack(msg) },
+                                        onShareMessage = { msg: ChatMessage ->
+                                            shareText(context, msg.content)
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
+
+                    is AppRoute.Library -> LibraryScreen(
+                        kind = route.kind,
+                        conversations = state.conversations,
+                        onBack = { popRoute() },
+                        onImage = { images, index -> imageViewer = images to index },
+                        onFile = { previewFile = it }
+                    )
 
                     AppRoute.Settings -> {
                         SettingsHomeScreen(
@@ -290,6 +349,7 @@ fun AppRoot() {
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .imePadding()
                     .padding(bottom = 92.dp, start = 24.dp, end = 24.dp)
             ) { data ->
                 Snackbar(
@@ -334,22 +394,6 @@ fun AppRoot() {
                     },
                     onOpenTransport = { pushRoute(AppRoute.SettingDetail("transport")) },
                     onDismiss = { showModelSheet = false }
-                )
-            }
-
-            if (showMoreSheet) {
-                MoreBottomSheet(
-                    transportLabel = state.transportStatus?.label ?: "正在同步",
-                    onNewChat = { vm.newChat(); popToChat() },
-                    onSearchChats = {
-                        popToChat()
-                        drawerSearchMode = true
-                        drawerOpen = true
-                    },
-                    onVoice = { voiceOverlayOpen = true },
-                    onTransport = { pushRoute(AppRoute.SettingDetail("transport")) },
-                    onSettings = { pushRoute(AppRoute.Settings) },
-                    onDismiss = { showMoreSheet = false }
                 )
             }
 

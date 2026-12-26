@@ -1,7 +1,7 @@
 package com.chatgpt.chattpg.ui.chat
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -45,7 +45,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -77,7 +79,7 @@ import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.MessageStatus
-import com.chatgpt.chattpg.ui.icons.ChatGptMark
+import com.chatgpt.chattpg.R
 import com.chatgpt.chattpg.ui.components.FilePreviewDialog
 import com.chatgpt.chattpg.ui.components.MarkdownContent
 import com.chatgpt.chattpg.ui.components.MessageAttachments
@@ -161,13 +163,18 @@ fun MessageItem(
                 AnimatedVisibility(
                     visible = message.status == MessageStatus.THINKING && message.content.isEmpty(),
                     enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(220))
+                    exit = fadeOut(tween(100)) + shrinkVertically(tween(165))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(vertical = 6.dp)
                     ) {
-                        ChatGptMark(modifier = Modifier.size(24.dp), color = colors.textPrimary, strokeWidth = 2f)
+                        Icon(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(24.dp).scale(1.65f)
+                        )
                         Spacer(Modifier.width(10.dp))
                         ShimmerText(text = "正在思考…", fontSize = 15.sp)
                     }
@@ -191,7 +198,7 @@ fun MessageItem(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        if (expanded) {
+                        AnimatedVisibility(visible = expanded) {
                             Text(
                                 message.reasoning,
                                 color = colors.textTertiary,
@@ -297,7 +304,7 @@ fun MessageItem(
 
                         val isSpeaking = speakingId == message.id
                         ActionIcon(
-                            icon = if (isSpeaking) Icons.Rounded.Stop else Icons.Outlined.VolumeUp,
+                            icon = if (isSpeaking) Icons.Rounded.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
                             desc = if (isSpeaking) "停止朗读" else "朗读",
                             tint = if (isSpeaking) colors.accent else colors.textSecondary
                         ) {
@@ -479,7 +486,7 @@ private fun MessageContextSheet(
             if (message.role == MessageRole.USER) {
                 SheetAction(Icons.Rounded.Edit, "编辑", onClick = onEdit)
             }
-            SheetAction(Icons.Rounded.VolumeUp, "朗读", onClick = onSpeak)
+            SheetAction(Icons.AutoMirrored.Rounded.VolumeUp, "朗读", onClick = onSpeak)
             if (message.role == MessageRole.ASSISTANT) {
                 SheetAction(Icons.Rounded.Refresh, "重新生成", onClick = onRegenerate)
             }

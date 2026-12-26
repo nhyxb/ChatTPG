@@ -17,13 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -40,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.BuiltInModels
 import com.chatgpt.chattpg.ui.components.pressBounce
-import com.chatgpt.chattpg.ui.icons.voiceWaveIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -214,41 +209,6 @@ fun ModelBottomSheet(
                 subtitle = "查看同步状态",
                 onClick = { onDismiss(); onOpenTransport() }
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun MoreBottomSheet(
-    transportLabel: String,
-    onNewChat: () -> Unit,
-    onSearchChats: () -> Unit,
-    onVoice: () -> Unit,
-    onTransport: () -> Unit,
-    onSettings: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = LocalChatColors.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.card,
-        dragHandle = null
-    ) {
-        Column(modifier = Modifier.padding(bottom = 30.dp)) {
-            Text(
-                "更多",
-                color = colors.textPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
-            )
-            SheetRow(Icons.Rounded.Edit, "新聊天", "开启一段新的空白对话", onClick = { onDismiss(); onNewChat() })
-            SheetRow(Icons.Rounded.Search, "搜索聊天", "按标题快速查找历史会话", onClick = { onDismiss(); onSearchChats() })
-            SheetRow(voiceWaveIcon(colors.textPrimary), "语音对话", "全屏语音交互与实时语音朗读", onClick = { onDismiss(); onVoice() })
-            SheetRow(Icons.Rounded.Bolt, "服务端同步", "当前：$transportLabel", onClick = { onDismiss(); onTransport() })
-            SheetRow(Icons.Rounded.Settings, "设置", "外观、语音、隐私与自定义指令", onClick = { onDismiss(); onSettings() })
         }
     }
 }

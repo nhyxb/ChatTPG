@@ -1,8 +1,6 @@
 package com.chatgpt.chattpg.ui.icons
 
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -11,9 +9,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 private fun PathBuilder.addCircle(cx: Float, cy: Float, r: Float) {
     val k = 0.55228475f * r
@@ -53,13 +48,16 @@ fun voiceWaveIcon(color: Color = Color.White): ImageVector =
             }
         }.build()
 
-/** 四个空心圆组成的 2x2「更多」图标。 */
-fun fourCirclesIcon(color: Color = Color.White): ImageVector =
+/** 四个圆点组成的 2x2「更多」图标。 */
+fun fourCirclesIcon(color: Color = Color.White, filled: Boolean = false): ImageVector =
     ImageVector.Builder(name = "FourCircles", defaultWidth = 32.dp, defaultHeight = 32.dp, viewportWidth = 32f, viewportHeight = 32f)
         .apply {
             val positions = listOf(9f to 9f, 23f to 9f, 9f to 23f, 23f to 23f)
             positions.forEach { (cx, cy) ->
-                path(stroke = SolidColor(color), strokeLineWidth = 2.2f) {
+                path(
+                    fill = if (filled) SolidColor(color) else null,
+                    stroke = SolidColor(color), strokeLineWidth = 2.2f
+                ) {
                     addCircle(cx, cy, 4.3f)
                 }
             }
@@ -176,40 +174,6 @@ fun giftCustomIcon(color: Color = Color.White): ImageVector =
                 curveTo(26.6f, 19.4f, 27.1f, 18.8f, 27.9f, 18.8f)
             }
         }.build()
-
-/**
- * 类 OpenAI 六瓣几何结标志（代码绘制，用于助手思考标识与品牌位）。
- */
-@Composable
-fun ChatGptMark(
-    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
-    color: Color = Color.White,
-    strokeWidth: Float = 2.2f
-) {
-    androidx.compose.foundation.Canvas(modifier = modifier) {
-        val w = size.minDimension
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val outerR = w * 0.42f
-        val innerR = w * 0.21f
-        val sw = strokeWidth * (w / 32f)
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        for (i in 0 until 6) {
-            val angleDeg = i * 60f - 30f
-            val a = Math.toRadians(angleDeg.toDouble())
-            val b = Math.toRadians((angleDeg + 60f).toDouble())
-            val c = Math.toRadians((angleDeg + 120f).toDouble())
-            val p1 = androidx.compose.ui.geometry.Offset((cx + outerR * cos(a)).toFloat(), (cy + outerR * sin(a)).toFloat())
-            val p2 = androidx.compose.ui.geometry.Offset((cx + innerR * cos(b)).toFloat(), (cy + innerR * sin(b)).toFloat())
-            val p3 = androidx.compose.ui.geometry.Offset((cx + innerR * cos(c)).toFloat(), (cy + innerR * sin(c)).toFloat())
-            val p4 = androidx.compose.ui.geometry.Offset((cx + outerR * cos(c)).toFloat(), (cy + outerR * sin(c)).toFloat())
-            drawLine(color, p1, p2, strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(color, p2, p3, strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(color, p3, p4, strokeWidth = sw, cap = StrokeCap.Round)
-        }
-        drawCircle(color.copy(alpha = 0.0f), radius = outerR)
-    }
-}
 
 /** 空心描边麦克风图标（参考图右下胶囊样式）。 */
 fun micOutlineIcon(color: Color = Color.White): ImageVector =

@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -178,10 +179,14 @@ fun VoiceOverlay(
                             ),
                             label = "ring_$ring"
                         )
-                        val scaleFactor = if (phase == "speaking") anim else 0.92f + ring * 0.04f
                         Box(
                             modifier = Modifier
-                                .size((150 * scaleFactor).dp)
+                                .size(150.dp)
+                                .graphicsLayer {
+                                    val factor = if (phase == "speaking") anim else 0.92f + ring * 0.04f
+                                    scaleX = factor
+                                    scaleY = factor
+                                }
                                 .clip(CircleShape)
                                 .background(
                                     Brush.radialGradient(
@@ -214,7 +219,7 @@ fun VoiceOverlay(
                 } else {
                     Text(
                         text = caption,
-                        color = Color.White,
+                        color = colors.textPrimary,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Medium,
                         lineHeight = 31.sp,

@@ -1,12 +1,11 @@
 package com.chatgpt.chattpg.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,13 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,18 +42,15 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.MockContent
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.ChatMessage
-import com.chatgpt.chattpg.ui.components.CircleIconButton
 import com.chatgpt.chattpg.ui.components.pressBounce
-import com.chatgpt.chattpg.ui.icons.menuTwoLinesIcon
-import com.chatgpt.chattpg.ui.icons.voiceWaveIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,11 +61,8 @@ fun ChatScreen(
     focusRequester: FocusRequester,
     isAttachSheetOpen: Boolean,
     speakingId: String?,
-    onOpenDrawer: () -> Unit,
     onOpenVoice: () -> Unit,
     onOpenAttachSheet: () -> Unit,
-    onOpenModelSheet: () -> Unit,
-    onOpenMore: () -> Unit,
     onImageViewer: (List<Attachment>, Int) -> Unit,
     onPreviewFile: (Attachment) -> Unit,
     onSpeakMessage: (ChatMessage) -> Unit,
@@ -83,13 +72,14 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalChatColors.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     val messages = state.activeMessages
     val isEmpty = messages.isEmpty()
     val listState = rememberLazyListState()
 
-    val isNearBottom by remember {
-        derivedStateOf { listState.firstVisibleItemIndex <= 1 }
+    val bottomSlop = with(LocalDensity.current) { 72.dp.roundToPx() }
+    val isNearBottom by remember(listState, bottomSlop) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= bottomSlop }
     }
 
     // 切换会话时跳到最新一条
@@ -104,7 +94,8 @@ fun ChatScreen(
         if (!isEmpty && isNearBottom) listState.animateScrollToItem(0)
     }
     LaunchedEffect(lastMsgLen, lastMsgAttCount) {
-        if (!isEmpty && isNearBottom && state.settings.autoScrollStream) {
+        if (!isEmpty && isNearBottom && state.settings.autoScrollStream &&
+            !listState.isScrollInProgress && listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
         }
     }
@@ -114,61 +105,6 @@ fun ChatScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // 顶部栏：与参考图一致的左右深灰圆钮
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(74.dp)
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            CircleIconButton(
-                icon = menuTwoLinesIcon(colors.textPrimary),
-                contentDescription = "打开侧栏",
-                onClick = onOpenDrawer,
-                size = 54.dp,
-                iconSize = 27.dp,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            if (!isEmpty) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape(50))
-                        .pressBounce(onClick = onOpenModelSheet)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = state.settings.selectedModel,
-                        color = colors.textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 156.dp)
-                    )
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "切换模型",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            CircleIconButton(
-                icon = voiceWaveIcon(colors.textPrimary),
-                contentDescription = "语音模式",
-                onClick = onOpenVoice,
-                size = 54.dp,
-                iconSize = 27.dp,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
-        }
-
         // 中部内容区：键盘弹出时自动收缩，保证问候与输入框均不被遮挡
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (isEmpty) {
@@ -199,11 +135,15 @@ fun ChatScreen(
                 }
 
                 // 键盘弹出时展示轻量灵感胶囊（键盘收起时隐藏，保持首屏纯净）
-                if (WindowInsets.isImeVisible && state.composerText.isEmpty() && state.pendingAttachments.isEmpty()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = WindowInsets.isImeVisible && state.composerText.isEmpty() && state.pendingAttachments.isEmpty(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn(tween(160, 65)) + slideInVertically(tween(200)) { it / 4 },
+                    exit = fadeOut(tween(90))
+                ) {
                     val chips = listOf("圣诞礼物灵感", "Kotlin 代码示例", "生成夜雨猫咪")
                     Row(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp, start = 18.dp, end = 18.dp)
                             .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -260,8 +200,8 @@ fun ChatScreen(
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !isNearBottom,
-                    enter = fadeIn() + scaleIn(initialScale = 0.8f) + slideInVertically(initialOffsetY = { it / 2 }),
-                    exit = fadeOut() + scaleOut(targetScale = 0.8f) + slideOutVertically(targetOffsetY = { it / 2 }),
+                    enter = fadeIn(tween(140)) + scaleIn(tween(190), initialScale = 0.88f) + slideInVertically(tween(190)) { it / 3 },
+                    exit = fadeOut(tween(110)) + scaleOut(tween(130), targetScale = 0.88f),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp)
@@ -295,8 +235,6 @@ fun ChatScreen(
             onStop = { vm.stopGenerating() },
             onPlusClick = onOpenAttachSheet,
             onMicClick = onOpenVoice,
-            onHomeClick = { vm.newChat() },
-            onMoreClick = onOpenMore,
             onRemoveAttachment = vm::removePendingAttachment,
             onPreviewAttachment = { att ->
                 if (att.kind == com.chatgpt.chattpg.data.model.AttachmentKind.IMAGE) {

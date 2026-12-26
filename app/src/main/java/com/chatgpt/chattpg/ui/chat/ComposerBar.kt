@@ -1,31 +1,22 @@
 package com.chatgpt.chattpg.ui.chat
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,10 +26,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +44,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -65,12 +56,9 @@ import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.ui.components.ComposerAttachmentTray
 import com.chatgpt.chattpg.ui.components.pressBounce
-import com.chatgpt.chattpg.ui.icons.fourCirclesIcon
-import com.chatgpt.chattpg.ui.icons.homeRoundedIcon
 import com.chatgpt.chattpg.ui.icons.micOutlineIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ComposerSection(
     state: ChatUiState,
@@ -79,8 +67,6 @@ fun ComposerSection(
     onStop: () -> Unit,
     onPlusClick: () -> Unit,
     onMicClick: () -> Unit,
-    onHomeClick: () -> Unit,
-    onMoreClick: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onPreviewAttachment: (Attachment) -> Unit,
     focusRequester: FocusRequester,
@@ -93,23 +79,21 @@ fun ComposerSection(
     val text = state.composerText
     val isGenerating = state.isGeneratingInActive
     val canSend = text.isNotBlank() || state.pendingAttachments.isNotEmpty()
-    val isImeVisible = WindowInsets.isImeVisible
 
     val cornerRadius by animateDpAsState(
         targetValue = if (text.length > 38 || text.contains("\n") || state.pendingAttachments.isNotEmpty()) 28.dp else 31.dp,
-        animationSpec = tween(220),
+        animationSpec = tween(170),
         label = "composerCorner"
     )
     val plusRotation by animateFloatAsState(
         targetValue = if (isAttachSheetOpen) 45f else 0f,
-        animationSpec = tween(240),
+        animationSpec = tween(190),
         label = "plusRotation"
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .imePadding()
             .padding(horizontal = 20.dp)
     ) {
         ComposerAttachmentTray(
@@ -128,10 +112,8 @@ fun ComposerSection(
                 .background(colors.composer)
                 .border(1.dp, colors.border, RoundedCornerShape(cornerRadius))
                 .pressBounce(pressedScale = 1f) {
-                    if (!isFocused) {
-                        focusRequester.requestFocus()
-                        keyboard?.show()
-                    }
+                    if (!isFocused) focusRequester.requestFocus()
+                    keyboard?.show()
                 }
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -222,8 +204,8 @@ fun ComposerSection(
                         else -> "mic"
                     },
                     transitionSpec = {
-                        (fadeIn(tween(160)) + scaleIn(initialScale = 0.65f, animationSpec = tween(180)))
-                            .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.65f, animationSpec = tween(140)))
+                        (fadeIn(tween(130, 35)) + scaleIn(initialScale = 0.82f, animationSpec = tween(180)))
+                            .togetherWith(fadeOut(tween(95)) + scaleOut(targetScale = 0.82f, animationSpec = tween(105)))
                     },
                     label = "composerRightAction"
                 ) { mode ->
@@ -231,10 +213,10 @@ fun ComposerSection(
                         "send" -> {
                             Box(
                                 modifier = Modifier
-                                    .size(35.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.textPrimary)
-                                    .pressBounce(pressedScale = 0.88f, onClick = onSend),
+                                    .size(48.dp)
+                                    .pressBounce(onClick = onSend)
+                                    .padding(6.dp)
+                                    .background(colors.textPrimary, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -248,10 +230,11 @@ fun ComposerSection(
                         "stop" -> {
                             Box(
                                 modifier = Modifier
-                                    .size(35.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.textPrimary)
-                                    .pressBounce(pressedScale = 0.88f, onClick = onStop),
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "停止生成" }
+                                    .pressBounce(onClick = onStop)
+                                    .padding(6.dp)
+                                    .background(colors.textPrimary, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
@@ -265,7 +248,7 @@ fun ComposerSection(
                         else -> {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .pressBounce(onClick = onMicClick),
                                 contentAlignment = Alignment.Center
@@ -281,57 +264,6 @@ fun ComposerSection(
                     }
                 }
             }
-        }
-
-        // 底部 Home / More 导航条（参考图首屏；键盘弹出或有消息时收起）
-        AnimatedVisibility(
-            visible = state.activeMessages.isEmpty() && !isImeVisible,
-            enter = expandVertically(tween(240)) + fadeIn(tween(200)),
-            exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(top = 10.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 66.dp, height = 46.dp)
-                        .clip(CircleShape)
-                        .background(colors.card)
-                        .pressBounce(onClick = onHomeClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = homeRoundedIcon(colors.textPrimary, filled = true),
-                        contentDescription = "主页",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .pressBounce(onClick = onMoreClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = fourCirclesIcon(colors.textPrimary),
-                        contentDescription = "更多",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(27.dp)
-                    )
-                }
-            }
-        }
-
-        // 非首页且键盘收起时留出底部导航条安全间距
-        if (state.activeMessages.isNotEmpty() || isImeVisible) {
-            Spacer(Modifier.navigationBarsPadding().height(4.dp))
         }
     }
 }
