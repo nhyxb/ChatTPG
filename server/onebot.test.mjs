@@ -227,12 +227,24 @@ test('OneBot reads stored documents and serves images only during the turn', {ti
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
   const doc = put('code.txt',Buffer.from('文件标记 572'));
   const image = put('x.png',png);
-  const turn = async attachments => (await api('chat',{...request('media',''),attachments},'client')).text();
+  const turn = async (attachments, prompt='') => (await api('chat',{...request('media',prompt),attachments},'client')).text();
   assert.match(await turn([{...doc,uri:'missing'}]),/重新选择/);
   assert.match(await turn([{...doc,name:'bad.pdf'}]),/无法提取/);
   assert.match(await turn(Array(9).fill(doc)),/最多/);
+  for (const [attachments, prompt] of [[[image], ''], [[image,image], '  '], [[image], '看看这个']]) {
+    const reply = turn(attachments, prompt);
+    const incoming = await read();
+    assert.equal(incoming.raw_message, prompt.trim());
+    const parts = [...incoming.message];
+    if (prompt.trim()) assert.deepEqual(parts.shift(), {type:'text',data:{text:prompt}});
+    assert.deepEqual(parts.map(part=>part.type), attachments.map(()=>'image'));
+    send('send_private_msg',{user_id:incoming.user_id,message:'received'});
+    assert.equal((await read()).status,'ok');
+    assert.match(await reply,/received/);
+  }
   const result = turn([image,doc]);
   const event = await read();
+  assert.match(event.message[0].data.text,/^请概括所附内容/);
   assert.match(event.message[0].data.text,/文件标记 572/);
   const {url} = event.message[1].data;
   assert.equal(new URL(url).hostname,'127.0.0.1');

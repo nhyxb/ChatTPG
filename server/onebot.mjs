@@ -314,7 +314,8 @@ export class OneBot {
   }
 
   async *sendTurn({ conversation_id, prompt, workspace }, parts, signal) {
-    if (!prompt?.trim() || !conversation_id) throw new OneBotError('OneBot 私聊需要文字消息');
+    if (!conversation_id) throw new OneBotError('OneBot 私聊需要会话 ID');
+    if (!prompt?.trim() && !parts.length) throw new OneBotError('OneBot 私聊需要文字或附件');
     if (this.pending.size >= 64) throw new OneBotError('OneBot 正在处理的请求过多，请稍后重试');
     // Keep OneBot routing independent of the shared LivingMemory identity.
     const ephemeral = workspace?.history === false;
@@ -323,7 +324,8 @@ export class OneBot {
     const event = {
       self_id: this.selfId, post_type: 'message', message_type: 'private', sub_type: 'friend',
       message_id: this.nextId(), user_id, font: 0, sender: { user_id, nickname: workspace?.nickname ?? 'ChatTPG', sex: 'unknown', age: 0 },
-      message: [{ type: 'text', data: { text: prompt } }, ...parts], raw_message: escapeCQ(prompt),
+      message: prompt ? [{ type: 'text', data: { text: prompt } }, ...parts] : parts,
+      raw_message: escapeCQ(prompt),
     };
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_BYTES) throw new OneBotError('OneBot 消息过长');
     const queue = [];

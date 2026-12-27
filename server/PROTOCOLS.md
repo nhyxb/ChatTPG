@@ -52,7 +52,7 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
 
 - `selfId` 是 1 到 12 位的正整数，同一 AstrBot 实例上的不同机器人应使用不同 ID。握手发送 `X-Self-ID`、`X-Client-Role: Universal`，配置令牌时使用 `Authorization: Bearer <token>`。服务端维持共享连接，每 15 秒发心跳，断线后自动重连，已发出的消息不会重放。
 - 每个 `conversation_id` 对应一个随机生成的虚拟用户 ID。映射保存在 SQLite，重启服务后继续生效。不同会话可并发，同一会话一次只能等待一条请求。切换自 OpenAPI 时，AstrBot 会从新的私聊上下文开始。
-- 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。无文字时自动请求描述图片或概括附件。回复中的其他非文本段显示「[非文本消息]」。
+- 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。单独发送一张或多张图片时只转发图片段，保留用户提供的配文。含文档且无配文时自动请求概括附件。回复中的其他非文本段显示「[非文本消息]」。
 - 服务端仅从自己的 SQLite 读取 `blob:<sha256>`。PNG、JPEG 和 WebP 通过 `image` 段转交同机 AstrBot，使用独立的随机回环端口和随机路径，本轮结束、取消或超时后关闭。需要视觉模型，不能使用远程 OneBot 或相互隔离的网络命名空间。
 - UTF-8 文本、PDF、DOCX 和 XLSX 在独立子进程中读取。正文与文件名编码为 JSON 附在提问后，合计最多 48000 字符。文件内容属于不可信输入，启用具有写入权限的插件时请谨慎处理外部文档。单次最多 8 件，每件 16 MiB，合计 32 MiB。PDF 限 150 页，Office 解压所需 XML 限 12 MiB。表格读取单元格值，不计算公式。解析超时、无正文或超限时返回错误，不发送部分结果。
 - 使用 AstrBot 内置 Agent 联网搜索时，在对应配置的 `provider_settings` 中开启 `buffer_intermediate_messages`，关闭 `streaming_response`、`show_tool_use_status` 和 `show_tool_call_result`，并关闭平台分段回复。这样会在本轮结束时合并过渡语和最终答案，避免把“我查一下”当成完整回复。普通聊天可以沿用原来的 `replyWaitMs`，工具执行时间计入 `timeoutSeconds`。
