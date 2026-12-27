@@ -471,6 +471,49 @@ test('the bridge control message starts the wait before any text arrives', {time
   assert.ok(Date.now()-began < 900);
 });
 
+test('native stream survives tool pauses, phone disconnect, and delayed images', {timeout:6000}, async t=>{
+  const {api,config,connect} = await setup(t);
+  await api('config',{...config,imageWaitMs:1200});
+  const {send,read} = await connect();
+  const stop = new AbortController();
+  const response = await api('chat',{...request('live'),resumable:true},'client',stop.signal);
+  const {user_id,message_id} = await read();
+  const action = async (op,delta) => {
+    send('chattpg_stream',{user_id,message_id,op,delta});
+    assert.equal((await read()).data.accepted,true);
+  };
+  send('chattpg_stream',{user_id,message_id:-1,op:'start'});
+  assert.equal((await read()).retcode,1404);
+  await action('start');
+  await action('delta','查询');
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let line = '';
+  while (!line.includes('\n')) line += (await reader.read()).value;
+  assert.equal(JSON.parse(line).delta,'查询');
+  stop.abort();
+  await delay(350);
+  await action('delta','中…');
+  send('send_private_msg',{user_id,message:'[[CHATTPG_IMAGE_PENDING]]'});
+  assert.equal((await read()).status,'ok');
+  await delay(320);
+  await action('delta','\n\n如果');
+  await action('delta','生成失败');
+  await action('delta','我会重试。完成 ');
+  await action('delta','✅');
+  await action('end');
+  await delay(330);
+  const result = 'chat/result?conversation_id=live&message_id=message-live';
+  assert.equal((await api(result)).status,202);
+  send('send_private_msg',{user_id,message:[{type:'image',data:{file:'base64://'+png.toString('base64')}}]});
+  assert.equal((await read()).status,'ok');
+  await delay(330);
+  const reply = await (await api(result)).json();
+  assert.equal(reply.content,'查询中…\n\n如果生成失败我会重试。完成 ✅');
+  assert.equal(reply.attachments[0].uri,'blob:'+pngSha);
+  send('chattpg_stream',{user_id,message_id,op:'delta',delta:'stale'});
+  assert.equal((await read()).retcode,1404);
+});
+
 test('image pending heuristics', () => {
   for (const text of ['好的，正在为你生成一张赛博朋克夜景','已开始生图任务 [任务ID: 1]','这就为你画一幅水墨画','图片生成中，请稍候',
     'Sure, generating the image now!','收到，稍等片刻，图片马上就好','已经在转了，稍等一下。赛博洪崖洞加些水彩晕染。',

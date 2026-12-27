@@ -1,12 +1,7 @@
 package com.chatgpt.chattpg.ui.components
 
-import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
-import android.webkit.MimeTypeMap
-import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -64,9 +59,7 @@ import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
 import java.io.File
 import kotlin.math.abs
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 全屏图片查看器：支持左右翻页、双指捏合缩放、单指平移、双击放大/还原、下拉关闭、保存相册与分享。
@@ -87,31 +80,7 @@ fun AttachmentImageViewer(
         bgAlpha.animateTo(1f, tween(300, easing = OneUiEmphasized))
     }
 
-    fun saveToGallery(att: Attachment) {
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val source = File(Uri.parse(att.uri).path ?: return@runCatching false)
-                    if (!source.isFile) return@runCatching false
-                    val mime = att.mimeType.takeIf { it.startsWith("image/") && it != "image/*" } ?: "image/png"
-                    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-                    // 原样写入，保留生成图片的真实格式（JPEG、WebP、GIF 等）
-                    val values = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, att.name.takeIf { it.contains('.') } ?: "ChatTPG_${System.currentTimeMillis()}.$ext")
-                        put(MediaStore.Images.Media.MIME_TYPE, mime)
-                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ChatTPG")
-                    }
-                    val inserted = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                        ?: return@runCatching false
-                    context.contentResolver.openOutputStream(inserted)?.use { out ->
-                        source.inputStream().use { it.copyTo(out) }
-                    } ?: return@runCatching false
-                    true
-                }.getOrDefault(false)
-            }
-            Toast.makeText(context, if (ok) "已保存到相册 Pictures/ChatTPG" else "保存失败", Toast.LENGTH_SHORT).show()
-        }
-    }
+    val saveToGallery = rememberImageSaver()
 
     fun shareImage(att: Attachment) {
         runCatching {
@@ -265,15 +234,16 @@ fun AttachmentImageViewer(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     CircleActionButton(icon = Icons.Rounded.Close, desc = "关闭预览") { onDismiss() }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         androidx.compose.material3.Text(
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             text = if (images.size > 1) "${pagerState.currentPage + 1} / ${images.size}" else current.name,
                             color = Color.White,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         if (images.size > 1 && current.name.isNotEmpty()) {
-                            androidx.compose.material3.Text(text = current.name, color = Color(0xFFB5B5B5), fontSize = 11.sp)
+                            androidx.compose.material3.Text(text = current.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = Color(0xFFB5B5B5), fontSize = 11.sp)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -4,6 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,42 +65,51 @@ fun MessageAttachments(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (images.isNotEmpty()) {
             if (images.size == 1) {
-                val img = images.first()
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = 272.dp)
-                        .heightIn(max = 320.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.dp, LocalChatColors.current.border, RoundedCornerShape(18.dp))
-                        .clickable { onImageClick(images, 0) }
-                ) {
-                    AsyncImage(
-                        model = img.uri,
-                        contentDescription = img.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                ChatImage(images.first(), single = true) { onImageClick(images, 0) }
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(images, key = { it.id }) { img ->
-                        val idx = images.indexOf(img)
-                        AsyncImage(
-                            model = img.uri,
-                            contentDescription = img.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(196.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, LocalChatColors.current.border, RoundedCornerShape(18.dp))
-                                .clickable { onImageClick(images, idx) }
-                        )
+                        ChatImage(img, single = false) { onImageClick(images, images.indexOf(img)) }
                     }
                 }
             }
         }
         files.forEach { file ->
             FileAttachmentCard(attachment = file, onClick = { onFileClick(file) })
+        }
+    }
+}
+
+@Composable
+private fun ChatImage(image: Attachment, single: Boolean, onOpen: () -> Unit) {
+    val save = rememberImageSaver()
+    val shape = RoundedCornerShape(18.dp)
+    var ratio by remember(image.uri) { mutableStateOf(1f) }
+    Box(
+        Modifier.widthIn(max = if (single) 272.dp else 196.dp)
+            .heightIn(max = if (single) 320.dp else 196.dp)
+            .aspectRatio(ratio)
+            .clip(shape)
+            .border(1.dp, LocalChatColors.current.border, shape)
+            .clickable(onClick = onOpen)
+    ) {
+        AsyncImage(
+            model = image.uri,
+            contentDescription = image.name,
+            contentScale = ContentScale.Fit,
+            onSuccess = { state ->
+                val drawable = state.result.drawable
+                if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                    ratio = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                }
+            },
+            modifier = Modifier.matchParentSize()
+        )
+        IconButton(onClick = { save(image) }, modifier = Modifier.align(Alignment.BottomEnd)) {
+            Box(Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Download, contentDescription = "保存图片", tint = Color.White, modifier = Modifier.size(19.dp))
+            }
         }
     }
 }

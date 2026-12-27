@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from copy import copy
 from typing import Any
 
 from .references import ReferenceError, generate, read_image, request
@@ -33,6 +34,60 @@ class ChatTpgImageBridge(Star):
     def _allowed(self, event):
         platform = event.unified_msg_origin.split(":", 1)[0]
         return event.is_private_chat() and platform in (self.platforms or {"chattpg"})
+
+    @filter.on_waiting_llm_request()
+    async def enable_stream(self, event: AstrMessageEvent):
+        if not self._allowed(event) or not hasattr(event, "bot") or event.get_extra("chattpg_stream"):
+            return
+        # Only this event opts into AstrBot's native delta path. Leave shared
+        # platform metadata, other bots and the normal tool send path intact.
+        event.platform_meta = copy(event.platform_meta)
+        event.platform_meta.support_streaming_message = True
+        event.set_extra("enable_streaming", True)
+        event.set_extra("enable_reasoning", False)
+        event.set_extra("chattpg_stream", True)
+        fallback = event.send_streaming
+
+        async def send_streaming(generator, use_fallback=False):
+            async def send(op, delta=None):
+                reply = await event.bot.call_action(
+                    "chattpg_stream", self_id=event.get_self_id(), user_id=event.get_sender_id(),
+                    message_id=event.message_obj.message_id, op=op, delta=delta,
+                )
+                if not isinstance(reply, dict) or not reply.get("accepted"):
+                    raise RuntimeError("ChatTPG stream rejected")
+
+            try:
+                await send("start")
+            except Exception:
+                # Older servers only understand the ordinary OneBot action.
+                return await fallback(generator, False)
+            sent = False
+            try:
+                async for chain in generator:
+                    if chain.type == "break":
+                        event.set_extra("chattpg_break", True)
+                        continue
+                    if chain.type in {"reasoning", "tool_call", "tool_call_result", "agent_stats", "audio_chunk"}:
+                        continue
+                    for part in chain.chain:
+                        if isinstance(part, Comp.Plain) and part.text:
+                            prefix = "\n\n" if sent and event.get_extra("chattpg_break") else ""
+                            event.set_extra("chattpg_break", False)
+                            await send("delta", prefix + part.text)
+                            sent = True
+                        elif isinstance(part, (Comp.Image, Comp.File, Comp.Record, Comp.Video)):
+                            await event.send(MessageChain([part]))
+                await send("end")
+                event._record_streaming_send()
+            except BaseException:
+                try:
+                    await send("error")
+                except Exception:
+                    pass
+                raise
+
+        event.send_streaming = send_streaming
 
     @filter.on_llm_request(priority=-25)
     async def guide_images(self, event: AstrMessageEvent, req):
@@ -128,6 +183,8 @@ class ChatTpgImageBridge(Star):
         tool_args: dict[str, Any] | None,
         tool_result: Any,
     ) -> None:
+        if event.get_extra("chattpg_stream"):
+            event.set_extra("chattpg_break", True)
         if getattr(tool, "name", None) not in {"generate_image", "generate_from_chat_images"}:
             return
         origin = str(getattr(event, "unified_msg_origin", "") or "")

@@ -6,6 +6,8 @@ AstrBot 插件，配合 [通用生图插件](https://github.com/railgun19457/ast
 
 ## 安装
 
+1.2.0 还负责 ChatTPG 私聊的文字流式输出。先更新服务端的 OneBot 实现，再更新桥接插件。无需打开 AstrBot 全局流式开关。已在 AstrBot 4.30.5 验证原生增量接口。工具调用和图片仍通过原有通道执行。模型或供应商只返回完整内容时，客户端会一次显示。
+
 1. 先在 AstrBot 中安装并配置通用生图插件（要求 AstrBot ≥ 4.30.4）。
 2. 把本目录复制为 AstrBot 的 `data/plugins/astrbot_plugin_chattpg_bridge/`，重载插件或重启 AstrBot。
 3. 在 ChatTPG 服务端「上游接入」中，把「总超时」调到大于生图耗时加上模型响应时间，「生图等待」设为略小于总超时。

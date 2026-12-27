@@ -258,6 +258,11 @@ export class OneBot {
     const p = params ?? {};
     if (p.self_id != null && Number(p.self_id) !== this.selfId) return fail(1400);
     switch (action) {
+      case 'chattpg_stream': {
+        const turn = this.pending.get(Number(p.user_id));
+        if (!turn?.sent || Number(p.message_id) !== turn.event.message_id) return fail(1404);
+        return turn.stream(p.op,p.delta) ? respond({accepted:true}) : fail(1400);
+      }
       case 'chattpg_image': {
         const turn = this.pending.get(Number(p.user_id));
         if (!turn?.sent || Number(p.message_id) !== turn.event.message_id || !turn.refs) return fail(1404);
@@ -338,6 +343,7 @@ export class OneBot {
     const replyWaitMs = this.config.replyWaitMs ?? 1800;
     const imageWaitMs = Number(this.config.imageWaitMs) || 0;
     let wake, timer, ping, ended = false, failed = false, size = 0, delivered = 0, text = '', images = 0, imageBytes = 0;
+    let streaming = false, streamed = false;
     let expectImage = false, announced = false, holding = false, settled = false;
     // Tell the client that an image is on its way, so it can show a generating state.
     const announce = () => { if (!announced) { announced = true; queue.push({status: 'image'}); wake?.(); } };
@@ -345,16 +351,43 @@ export class OneBot {
       event, sent: false,
       refs: imageAccess && ['localhost','127.0.0.1','[::1]'].includes(new URL(this.config.endpoint).hostname)
         ? {conversation_id, attachments, ...imageAccess} : null,
-      deliver: items => {
+      stream: (op,delta) => {
+        if (ended) return false;
+        if (op === 'start' && !streaming) {
+          streaming = true;
+          streamed = false;
+          clearTimeout(timer);
+          ping ??= setInterval(() => { if (!ended) { queue.push({}); wake?.(); } }, HOLD_PING_MS);
+          return true;
+        }
+        if (!streaming) return false;
+        if (op === 'delta' && typeof delta === 'string' && delta.length) {
+          const accepted = turn.deliver([delta],streamed,true);
+          streamed = true;
+          return accepted;
+        }
+        if (op === 'end' || op === 'error') {
+          streaming = false;
+          if (op === 'error') turn.finish(true);
+          else {
+            if (imageFailed(text.slice(-4000))) settled = true;
+            timer = setTimeout(quiet, replyWaitMs);
+          }
+          return true;
+        }
+        return false;
+      },
+      deliver: (items,continuation = false,fragment = false) => {
         if (ended) return false;
         const out = [];
         for (let item of items) {
           if (typeof item === 'string') {
             // Consecutive actions are separated by a blank line.
-            item = (delivered && !out.length ? '\n\n' : out.length ? '\n' : '') + item;
+            if (!continuation) item = (delivered && !out.length ? '\n\n' : out.length ? '\n' : '') + item;
             size += Buffer.byteLength(item);
             text += item;
-            if (imageFailed(item)) settled = true;
+            // A partial clause such as “如果生成失败…” is not a failure report.
+            if (!fragment && imageFailed(item)) settled = true;
           } else {
             if (images >= TURN_IMAGES || imageBytes + item.bytes.length > TURN_IMAGE_BYTES) item = PLACEHOLDER;
             else { images++; imageBytes += item.bytes.length; item = {attachment: this.attachment(item)}; settled = true; }
@@ -367,7 +400,7 @@ export class OneBot {
         wake?.();
         // OneBot has no end-of-reply event. Collect consecutive send actions until quiet.
         clearTimeout(timer);
-        timer = setTimeout(quiet, replyWaitMs);
+        if (!streaming) timer = setTimeout(quiet, replyWaitMs);
         return true;
       },
       // The bridge plugin reports an accepted image task before the model's text arrives.
@@ -376,7 +409,7 @@ export class OneBot {
         expectImage = true;
         announce();
         clearTimeout(timer);
-        timer = setTimeout(quiet, replyWaitMs);
+        if (!streaming) timer = setTimeout(quiet, replyWaitMs);
       },
       finish: error => {
         if (ended) return;
@@ -403,7 +436,7 @@ export class OneBot {
         if (!holding) {
           holding = true;
           // Keep proxies from closing an otherwise silent stream.
-          ping = setInterval(() => { if (!ended) { queue.push({}); wake?.(); } }, HOLD_PING_MS);
+          ping ??= setInterval(() => { if (!ended) { queue.push({}); wake?.(); } }, HOLD_PING_MS);
         }
         clearTimeout(timer);
         timer = setTimeout(() => turn.finish(false), imageWaitMs);

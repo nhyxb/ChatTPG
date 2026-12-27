@@ -70,7 +70,7 @@ async function chat(store, req, res, getOneBot, memoryUser, turns) {
       if (abort.signal.aborted) return;
       const event = typeof item === 'string' ? (item ? {delta: item} : null) : item;
       if (!event) continue;
-      received = true;
+      if (event.delta || event.attachment || event.status) received = true;
       if (key) {
         // A stalled phone must not block the upstream consumer.
         if (event.delta) {
