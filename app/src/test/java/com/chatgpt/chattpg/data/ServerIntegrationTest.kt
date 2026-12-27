@@ -35,6 +35,11 @@ class ServerIntegrationTest {
             acknowledge(result.wire)
             return result.local
         }
+        val progress = mutableListOf<Int>()
+        phone1.preUpload(a) { progress.add(it) }
+        assertTrue(progress.isNotEmpty())
+        assertEquals(99, progress.last())
+        phone1.preUpload(a) { fail("duplicate upload") }
         val events = ServerTransport().streamCompletion(CompletionRequest("c","m","test","你好",emptyList(),phone1.prepare(listOf(a)))).toList()
         assertTrue(events.last() is StreamEvent.Completed)
         assertTrue(events.filterIsInstance<StreamEvent.TextDelta>().joinToString("") { it.delta }.contains("模拟回复"))

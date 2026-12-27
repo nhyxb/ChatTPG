@@ -35,7 +35,13 @@
           <div class="actions"><button class="primary" id="save">保存并启用</button><button type="button" id="reset">还原配置</button></div>
         </form>
         <form id="test"><h2>发送测试消息</h2><p id="testHint"></p>
-          <div class="inline"><input id="prompt" aria-label="测试消息" required value="你好，请用一句话介绍自己。"><button class="primary" id="send">发送</button></div>
+          <div id="media" hidden>
+            <input id="picker" type="file" multiple hidden>
+            <button id="pick" type="button">＋ 添加附件</button>
+            <span>可拖入文件或粘贴截图 · 最多 8 件</span>
+            <div id="files" aria-live="polite"></div>
+          </div>
+          <div class="inline"><input id="prompt" aria-label="测试消息" placeholder="输入消息或添加附件" value="你好，请用一句话介绍自己。"><button class="primary" id="send">发送</button></div>
           <output id="reply" aria-live="polite" hidden></output>
         </form>
       </article>

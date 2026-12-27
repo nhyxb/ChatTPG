@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const types = {
-  ONEBOT_V11:['OneBot v11','ChatTPG 主动连接 AstrBot，按会话模拟独立的文字私聊。模型、人格和插件由 AstrBot 管理。','ws://127.0.0.1:6199/ws','M8 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3m8-16h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M7 12h10m-4-4 4 4-4 4'],
+  ONEBOT_V11:['OneBot v11','ChatTPG 主动连接 AstrBot，按会话模拟独立私聊，支持图片及文档。模型、人格和插件由 AstrBot 管理。','ws://127.0.0.1:6199/ws','M8 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3m8-16h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M7 12h10m-4-4 4 4-4 4'],
   MOCK:['模拟回复','不调用外部服务。可以用它检查手机、服务端和消息流是否连通。','','M4 4h16v13H9l-5 4z M8 9h8m-8 4h4'],
   WEBSOCKET:['WebSocket','建立连接后发送 JSON，按消息帧接收文本增量。','wss://example.org/ws','M3 8h17l-4-4m5 12H4l4 4'],
   WEBHOOK:['Webhook','向接口发送一次 POST 请求，接收 JSON、纯文本或 SSE 流。','https://example.org/webhook','M12 8a3 3 0 1 0-.1 0M6 20a3 3 0 1 0-.1 0M18 20a3 3 0 1 0-.1 0M8 14l3-6m2 0 3 6m-7 3h6'],
@@ -78,6 +78,8 @@ function choose(type) {
   $('testHint').textContent = config.type === 'ONEBOT_V11'
     ? '通过已启用的 OneBot v11 发送。可用 /sid 检查私聊身份，测试消息可能保存在 AstrBot。'
     : `通过已保存的${types[config.type][0]}发送，测试内容不加入会话记录。`;
+  $('media').hidden = config.type !== 'ONEBOT_V11';
+  clearFiles();
   $('prompt').value = config.type === 'ONEBOT_V11' ? '/sid' : '你好，请用一句话介绍自己。';
   $('reply').hidden = true;
 }
@@ -118,12 +120,65 @@ $('config').onsubmit = action(async () => {
   choose(config.type);
   notice('配置已保存。下一条消息将使用当前接入方式。');
 });
+const files = new Set();
+function clearFiles() {
+  for (const row of files) row.xhr.abort();
+  files.clear();
+  $('files').replaceChildren();
+}
+function addFiles(list) {
+  if ($('media').hidden || $('send').disabled) return;
+  for (const file of list) {
+    if (files.size >= 8 || file.size > 16*1024**2 || !file.size ||
+        [...files].reduce((n,f)=>n+f.size,file.size)>32*1024**2) {
+      notice('请选择非空文件，单件最多 16 MiB，合计最多 8 件、32 MiB。',true);
+      continue;
+    }
+    if ($('prompt').value.trim()==='/sid') $('prompt').value = '';
+    const row = {size:file.size};
+    files.add(row);
+    const line = element('div','');
+    const status = element('span','');
+    const retry = element('button','重试',upload);
+    const remove = element('button','移除',()=>{row.xhr.abort();files.delete(row);line.remove();});
+    retry.type = remove.type = 'button';
+    line.append(element('span',file.name),status,retry,remove);
+    $('files').append(line);
+    function upload() {
+      retry.hidden = true;
+      status.textContent = '正在上传';
+      const xhr = row.xhr = new XMLHttpRequest();
+      xhr.open('POST','api/files');
+      xhr.responseType = 'json';
+      xhr.timeout = 120000;
+      xhr.setRequestHeader('X-ChatTPG','1');
+      if (credential) xhr.setRequestHeader('Authorization','Bearer '+credential);
+      xhr.upload.onprogress = e=>{status.textContent = Math.floor(99*e.loaded/file.size)+'%';};
+      xhr.onloadend = ()=>{
+        if (xhr.status===200 && xhr.response?.uri) {
+          row.attachment = {name:file.name,mimeType:file.type,uri:xhr.response.uri};
+          status.textContent = '已上传';
+        } else { status.textContent = '上传失败'; retry.hidden=false; }
+      };
+      xhr.send(file);
+    }
+    upload();
+  }
+}
+$('pick').onclick = ()=>$('picker').click();
+$('picker').onchange = e=>{addFiles(e.target.files);e.target.value='';};
+$('test').ondragover = e=>e.preventDefault();
+$('test').ondrop = e=>{e.preventDefault();addFiles(e.dataTransfer.files);};
+$('test').onpaste = e=>{if(!$('media').hidden && e.clipboardData.files.length){e.preventDefault();addFiles(e.clipboardData.files);}};
 $('test').onsubmit = action(async () => {
+  const attachments = [...files].map(f=>f.attachment);
+  if (attachments.some(a=>!a)) throw Error('请等待上传完成，或重试失败的附件');
+  if (!attachments.length && !$('prompt').value.trim()) throw Error('请先输入消息或选择附件');
   $('send').disabled = true;
   $('reply').hidden = false;
   $('reply').textContent = '正在等待回复…';
   try {
-    const response = await api('chat',{prompt:$('prompt').value, conversation_id:`test-${Date.now()}`, message_id:`msg-${Date.now()}`},'POST');
+    const response = await api('chat',{attachments,prompt:$('prompt').value, conversation_id:`test-${Date.now()}`, message_id:`msg-${Date.now()}`},'POST');
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '', text = '';
     while (true) {
@@ -134,7 +189,7 @@ $('test').onsubmit = action(async () => {
       for (const line of lines) {
         const event = JSON.parse(line);
         if (event.error) throw Error(event.error);
-        if (event.done) return;
+        if (event.done) { clearFiles(); return; }
         text += event.delta;
         $('reply').textContent = text;
       }

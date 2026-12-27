@@ -130,6 +130,7 @@ export class Store {
     return {revision: revision + 1};
   }
   hasBlob(id) { return Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE id=?').get(id)); }
+  blobSize(id) { return this.db.prepare('SELECT length(content) AS size FROM blobs WHERE id=?').get(id)?.size; }
   blob(id) { return this.db.prepare('SELECT content FROM blobs WHERE id=?').get(id)?.content; }
   putBlob(id, bytes) {
     requireValue(hash(bytes) === id, '附件摘要不匹配');

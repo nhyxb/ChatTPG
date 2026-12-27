@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +52,7 @@ data class ChatUiState(
     val settings: AppSettings = AppSettings(),
     val composerText: String = "",
     val pendingAttachments: List<Attachment> = emptyList(),
+    val uploads: Map<String, Int> = emptyMap(),
     val importingCount: Int = 0,
     val usageCountToday: Int = 0,
     val transportTesting: Boolean = false,
@@ -113,7 +116,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** key = "${conversationId}:${messageId}" */
     private val streamJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
+    private val uploadJobs = mutableMapOf<String, Job>()
+
+    fun retryUpload(a: Attachment) {
+        uploadJobs.remove(a.id)?.cancel()
+        uploadJobs[a.id] = viewModelScope.launch {
+            val job = coroutineContext[Job]!!
+            fun status(value: Int) {
+                _uiState.update { state ->
+                    if (job.isActive && state.pendingAttachments.any { it.id == a.id })
+                        state.copy(uploads = state.uploads + (a.id to value)) else state
+                }
+            }
+            status(0)
+            try {
+                sync.preUpload(a, ::status)
+                status(100)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                status(-1)
+                _snackbarEvents.send(if (a.sizeBytes > 64L * 1024 * 1024) "单个附件不能超过 64 MiB" else "上传失败，点击附件下方重试")
+            }
+        }
+    }
+
     init {
+        viewModelScope.launch {
+            uiState.map { it.pendingAttachments }.distinctUntilChanged().collect { pending ->
+                val ids = pending.map { it.id }.toSet()
+                (uploadJobs.keys - ids).forEach { uploadJobs.remove(it)?.cancel() }
+                _uiState.update { state -> state.copy(uploads = state.uploads.filterKeys { it in ids }) }
+                pending.filterNot { it.id in uploadJobs }.forEach(::retryUpload)
+            }
+        }
         viewModelScope.launch {
             val list = try { conversationStore.load() } catch (e: Exception) {
                 _snackbarEvents.send("本机会话文件无法读取，已暂停同步以保护历史记录")
@@ -206,6 +241,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val prompt = (overrideText ?: state.composerText).trim()
         val attachments = overrideAttachments ?: state.pendingAttachments
+        if (overrideAttachments == null && (state.importingCount > 0 || attachments.any { state.uploads[it.id] != 100 })) return
         if (prompt.isEmpty() && attachments.isEmpty()) return
 
         // 如果当前会话正在流式输出，先停止当前回复再发送（与 ChatTPG 行为一致）
@@ -588,6 +624,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val imported = mutableListOf<Attachment>()
             for (u in uris) {
                 SampleMedia.importUri(context, u, AttachmentKind.FILE)?.let { imported.add(it) }
+                    ?: _snackbarEvents.send("文件导入失败，请重新选择")
             }
             _uiState.update {
                 it.copy(

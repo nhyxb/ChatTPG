@@ -235,6 +235,8 @@ fun ChatScreen(
             isGenerating = state.isGeneratingInActive,
             pendingAttachments = pendingAttachments,
             importingCount = state.importingCount,
+            uploads = state.uploads,
+            onRetry = vm::retryUpload,
             enterToSend = state.settings.enterToSend,
             onTextChange = vm::setComposerText,
             onSend = { vm.sendCurrent() },

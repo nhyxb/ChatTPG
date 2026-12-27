@@ -27,7 +27,7 @@ ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用�
 - **多设备同步**：会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的用量，在连接同一服务端的设备间共享。
 - 支持六种上游，包括模拟回复、WebSocket、Webhook（同步响应或 SSE）、HTTP 长轮询、AstrBot OpenAPI 和 OneBot v11 反向 WebSocket。
 - **WebUI**：切换上游、保存密钥、发送测试消息、查看会话记录。
-- **轻量依赖**：Node.js 内置 SQLite 存储，附件按 SHA-256 去重，运行时只依赖 `ws`。
+- **轻量依赖**：Node.js 内置 SQLite 存储，附件按 SHA-256 去重，OneBot 使用 `ws`，文档解析使用 `unpdf`、`yauzl` 和 `@xmldom/xmldom`。
 - **令牌鉴权**：客户端令牌与管理令牌分离；仅本机回环访问时可不设令牌。
 
 ## 工作原理
@@ -129,7 +129,7 @@ adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 
 **OneBot v11** 让 ChatTPG 以虚拟私聊身份使用 AstrBot 的模型、人格和插件。先在 AstrBot 新增 OneBot v11（aiocqhttp）反向 WebSocket 适配器，设置独立访问令牌。同机部署时可只监听 `127.0.0.1:6199`。在 ChatTPG 的「上游接入」选择「OneBot v11」，填入 `ws://127.0.0.1:6199/ws` 和相同的令牌。保存并等到「已连接」后，发送 `/sid` 检查私聊身份。测试消息可能保存在 AstrBot。
 
-切换协议会保留 ChatTPG 的聊天记录，AstrBot 端会启用独立的私聊上下文。上述回环地址指运行 ChatTPG 服务端的主机。通用上游只收到文件元数据及 `blob:` 引用，两种 AstrBot 接入方式只转发文字。配置、分段回复和限制见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
+切换协议会保留 ChatTPG 的聊天记录，AstrBot 端会启用独立的私聊上下文。上述回环地址指运行 ChatTPG 服务端的主机。通用上游只收到文件元数据及 `blob:` 引用，AstrBot OpenAPI 只转发文字。OneBot 可发送图片和文档正文。配置、分段回复和限制见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
 
 ## 服务端
 
@@ -157,6 +157,7 @@ adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 | GET | `/api/state?since=版本号` | 客户端或管理 | 返回整份 JSON 快照；版本未变时返回 204 |
 | PUT | `/api/state` | 客户端或管理 | 条件写入整份快照，版本过期返回 409 |
 | POST | `/api/chat` | 客户端或管理 | 以 NDJSON 流返回回复 |
+| POST | `/api/files` | 客户端或管理 | WebUI 上传原始字节，由服务端计算摘要并返回 `uri` |
 | HEAD / GET / PUT | `/api/files/<SHA-256>` | 客户端或管理 | 按 SHA-256 去重存储的附件 |
 
 聊天接口每行输出 `{"delta":"文本"}`，以 `{"done":true}` 或 `{"error":"说明"}` 结束：
@@ -237,7 +238,8 @@ node server/fixture.mjs
 - 单用户设计，没有多用户隔离，所有设备共享同一份数据。
 - 语音模式是界面演示，未接入语音识别；通知、声音、震动等开关只保存偏好。
 - 内置示例会话的 ID 是随机生成的。两台设备各自恢复过示例再同步，会保留两份标题相同的示例，需要手动删除其中一份。
-- 附件只在本机与服务端之间同步，不会转交给上游解析。
+- Android 选中附件后即上传至共享服务端。发送时 OneBot 会把图片和文档正文交给 AstrBot 与配置的模型，删除本地附件不会撤回已发送的内容。
+- OneBot 单次最多 8 个附件，解析上限为单件 16 MiB、合计 32 MiB。图片需同机 AstrBot 与视觉模型。文档支持 UTF-8 文本、代码、文字版 PDF（最多 150 页）、DOCX 正文和 XLSX 单元格值。暂不支持扫描件 OCR、加密文件和旧版 Office 格式。
 
 ## 许可证
 

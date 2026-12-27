@@ -151,6 +151,8 @@ fun FileAttachmentCard(attachment: Attachment, onClick: () -> Unit, modifier: Mo
 fun ComposerAttachmentTray(
     attachments: List<Attachment>,
     importingCount: Int,
+    uploads: Map<String, Int>,
+    onRetry: (Attachment) -> Unit,
     onRemove: (String) -> Unit,
     onPreview: (Attachment) -> Unit
 ) {
@@ -161,9 +163,9 @@ fun ComposerAttachmentTray(
         modifier = Modifier.padding(bottom = 8.dp)
     ) {
         items(attachments, key = { it.id }) { att ->
+            Column(Modifier.animateItem()) {
             Box(
                 modifier = Modifier
-                    .animateItem()
                     .height(78.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.composer)
@@ -206,6 +208,18 @@ fun ComposerAttachmentTray(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "移除附件", tint = colors.textPrimary, modifier = Modifier.size(14.dp))
                 }
+            }
+            val progress = uploads[att.id] ?: 0
+            Text(
+                when (progress) {
+                    -1 -> "上传失败 · 重试"
+                    100 -> "已上传"
+                    else -> "上传中 $progress%"
+                },
+                color = if (progress < 0) colors.textPrimary else colors.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.clickable(enabled = progress < 0) { onRetry(att) }.padding(4.dp)
+            )
             }
         }
         if (importingCount > 0) {

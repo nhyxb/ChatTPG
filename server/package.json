@@ -2,7 +2,17 @@
   "name": "chattpg-server",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
-  "scripts": { "start": "node main.mjs", "test": "node --test" },
-  "dependencies": { "ws": "^8.18.3" }
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node main.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "unpdf": "^3.1.0",
+    "ws": "^8.18.3",
+    "yauzl": "^3.4.0"
+  }
 }

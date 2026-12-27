@@ -60,8 +60,49 @@ internal class ServerSync(directory: File) {
         return a.copy(uri = "blob:$id")
     }
 
+    suspend fun preUpload(attachment: Attachment, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+        val wire = fileLock.withLock { upload(attachment, false) }
+        if (wire.uri == "missing") throw IOException("文件不可用或超过 64 MiB")
+        val path = "files/" + wire.uri.removePrefix("blob:")
+        val exists = ServerApi.http.newCall(ServerApi.request(path).head().build()).execute().use {
+            if (it.code == 404) false else { it.requireSuccess(); true }
+        }
+        if (!exists) {
+            val file = File(URI(attachment.uri))
+            val body = object : okhttp3.RequestBody() {
+                override fun contentType() = null
+                override fun contentLength() = file.length()
+                override fun writeTo(sink: okio.BufferedSink) {
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(65536)
+                        var sent = 0L
+                        var last = 0
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            sink.write(buffer, 0, n)
+                            sent += n
+                            val percent = (sent * 99 / contentLength().coerceAtLeast(1)).toInt()
+                            if (percent > last) { progress(percent); last = percent }
+                        }
+                    }
+                }
+            }
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
+                val call = ServerApi.http.newCall(ServerApi.request(path).put(body).build())
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: IOException) = cont.resumeWith(kotlin.Result.failure(e))
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        cont.resumeWith(runCatching { response.use { it.requireSuccess() } })
+                    }
+                })
+            }
+        }
+    }
+
     suspend fun prepare(list: List<Attachment>) = withContext(Dispatchers.IO) {
-        fileLock.withLock { list.map { upload(it, true) } }
+        fileLock.withLock { list.map { a -> upload(a, true).also { if (it.uri == "missing") throw IOException("附件不可用或超过 64 MiB") } } }
     }
 
     private fun download(a: Attachment): Attachment {

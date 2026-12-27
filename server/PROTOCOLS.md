@@ -34,7 +34,7 @@
 
 ## OneBot v11 反向 WebSocket（`ONEBOT_V11`）
 
-ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器。每次对话模拟一条好友私聊消息，无需真实 QQ 账号。支持文字私聊和相关查询，不提供群聊、主动推送或真实账号操作。
+ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器。每次对话模拟一条好友私聊消息，无需真实 QQ 账号。支持文字、图片与文档私聊和相关查询，不提供群聊、主动推送或真实账号操作。
 
 同机部署时，给 AstrBot 单独新增一个适配器，绑定 `127.0.0.1`，端口设为 `6199`，生成独立的反向 WebSocket 令牌。将下方占位符替换为该令牌。跨主机部署请使用受信任的 `wss://` 地址。地址要带完整路径，不能带查询参数。
 
@@ -51,7 +51,9 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
 
 - `selfId` 是 1 到 12 位的正整数，同一 AstrBot 实例上的不同机器人应使用不同 ID。握手发送 `X-Self-ID`、`X-Client-Role: Universal`，配置令牌时使用 `Authorization: Bearer <token>`。服务端维持共享连接，每 15 秒发心跳，断线后自动重连，已发出的消息不会重放。
 - 每个 `conversation_id` 对应一个随机生成的虚拟用户 ID。映射保存在 SQLite，重启服务后继续生效。不同会话可并发，同一会话一次只能等待一条请求。切换自 OpenAPI 时，AstrBot 会从新的私聊上下文开始。
-- 只发送当前 `prompt` 的文本消息段。模型、人格、历史和插件由 AstrBot 管理。不会传入本地历史、系统提示或附件，纯附件请求会报错。收到非文本内容时显示「[非文本消息]」。
+- 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。无文字时自动请求描述图片或概括附件。收到非文本回复时显示「[非文本消息]」。
+- 服务端仅从自己的 SQLite 读取 `blob:<sha256>`。PNG、JPEG 和 WebP 通过 `image` 段转交同机 AstrBot，使用独立的随机回环端口和随机路径，本轮结束、取消或超时后关闭。需要视觉模型，不能使用远程 OneBot 或相互隔离的网络命名空间。
+- UTF-8 文本、PDF、DOCX 和 XLSX 在独立子进程中读取。正文与文件名编码为 JSON 附在提问后，合计最多 48000 字符。文件内容属于不可信输入，启用具有写入权限的插件时请谨慎处理外部文档。单次最多 8 件，每件 16 MiB，合计 32 MiB。PDF 限 150 页，Office 解压所需 XML 限 12 MiB。表格读取单元格值，不计算公式。解析超时、无正文或超限时返回错误，不发送部分结果。
 - 使用 AstrBot 内置 Agent 联网搜索时，在对应配置的 `provider_settings` 中开启 `buffer_intermediate_messages`，关闭 `streaming_response`、`show_tool_use_status` 和 `show_tool_call_result`，并关闭平台分段回复。这样会在本轮结束时合并过渡语和最终答案，避免把“我查一下”当成完整回复。普通聊天可以沿用原来的 `replyWaitMs`，工具执行时间计入 `timeoutSeconds`。
 - 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。如果插件单独发送多条消息，过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
 - 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。

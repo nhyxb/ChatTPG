@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -113,6 +114,12 @@ export function makeServer(store, {clientToken = '', adminToken = ''} = {}) {
         if (method === 'PUT') return json(store.save(await read(req,64*MB)));
       }
       if (method === 'POST' && path === '/api/chat') return await chat(store,req,res,() => onebot);
+      if (method === 'POST' && path === '/api/files') {
+        const bytes = await read(req,64*MB,true);
+        const id = createHash('sha256').update(bytes).digest('hex');
+        store.putBlob(id,bytes);
+        return json({uri:'blob:'+id});
+      }
       const blob = /^\/api\/files\/([0-9a-f]{64})$/.exec(path)?.[1];
       if (blob) {
         if (method === 'PUT') {

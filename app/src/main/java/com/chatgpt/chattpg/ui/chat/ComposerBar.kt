@@ -67,6 +67,8 @@ fun ComposerSection(
     isGenerating: Boolean,
     pendingAttachments: List<Attachment>,
     importingCount: Int,
+    uploads: Map<String, Int>,
+    onRetry: (Attachment) -> Unit,
     enterToSend: Boolean,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -82,7 +84,8 @@ fun ComposerSection(
     val colors = LocalChatColors.current
     val keyboard = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
-    val canSend = text.isNotBlank() || pendingAttachments.isNotEmpty()
+    val waiting = importingCount > 0 || pendingAttachments.any { uploads[it.id] != 100 }
+    val canSend = !waiting && (text.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val cornerRadius by animateDpAsState(
         targetValue = if (text.length > 38 || text.contains("\n") || pendingAttachments.isNotEmpty()) 28.dp else 31.dp,
@@ -103,6 +106,8 @@ fun ComposerSection(
         ComposerAttachmentTray(
             attachments = pendingAttachments,
             importingCount = importingCount,
+            uploads = uploads,
+            onRetry = onRetry,
             onRemove = onRemoveAttachment,
             onPreview = onPreviewAttachment
         )
@@ -205,6 +210,7 @@ fun ComposerSection(
                         isGenerating && text.isEmpty() -> "stop"
                         canSend -> "send"
                         isGenerating -> "stop"
+                        waiting -> "waiting"
                         else -> "mic"
                     },
                     transitionSpec = {
@@ -214,6 +220,7 @@ fun ComposerSection(
                     label = "composerRightAction"
                 ) { mode ->
                     when (mode) {
+                        "waiting" -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "等待附件上传", tint = colors.textTertiary)
                         "send" -> {
                             Box(
                                 modifier = Modifier

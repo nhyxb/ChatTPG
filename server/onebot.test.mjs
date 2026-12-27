@@ -189,3 +189,32 @@ test('disconnect fails the pending chat and reconnects without replay', {timeout
   next.send('send_msg',{user_id:event.user_id,message:'ok'});
   assert.deepEqual(await live,[{delta:'ok'},{done:true}]);
 });
+
+test('OneBot reads stored documents and serves images only during the turn', {timeout:8000}, async t=>{
+  const {api,config,connect,store} = await setup(t);
+  await api('config',config);
+  const {read,send} = await connect();
+  const {createHash} = await import('node:crypto');
+  function put(name,bytes) {
+    const id = createHash('sha256').update(bytes).digest('hex');
+    store.putBlob(id,bytes);
+    return {name,uri:'blob:'+id};
+  }
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  const doc = put('code.txt',Buffer.from('文件标记 572'));
+  const image = put('x.png',png);
+  const turn = async attachments => (await api('chat',{...request('media',''),attachments},'client')).text();
+  assert.match(await turn([{...doc,uri:'missing'}]),/重新选择/);
+  assert.match(await turn([{...doc,name:'bad.pdf'}]),/无法提取/);
+  assert.match(await turn(Array(9).fill(doc)),/最多/);
+  const result = turn([image,doc]);
+  const event = await read();
+  assert.match(event.message[0].data.text,/文件标记 572/);
+  const {url} = event.message[1].data;
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  assert.equal((await fetch(new URL('/unknown',url))).status,404);
+  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()),png);
+  send('send_private_msg',{user_id:event.user_id,message:'received'});
+  assert.match(await result,/received/);
+  await assert.rejects(fetch(url));
+});

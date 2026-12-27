@@ -1,3 +1,4 @@
+import { prepareTurn, AttachmentError } from './attachments.mjs';
 import { randomInt } from 'node:crypto';
 import WebSocket from 'ws';
 
@@ -171,7 +172,19 @@ export class OneBot {
     respond(quick ? null : { message_id: this.nextId() });
   }
 
-  async *chat({ conversation_id, prompt }, signal) {
+  async *chat(request, signal) {
+    if (!request.attachments?.length) return yield* this.sendTurn(request, [], signal);
+    let turn;
+    try {
+      turn = await prepareTurn(this.store, request, signal, this.config.endpoint);
+      yield* this.sendTurn({...request, prompt:turn.prompt}, turn.parts, signal);
+    } catch (err) {
+      if (err instanceof AttachmentError) throw new OneBotError(err.message);
+      throw err;
+    } finally { turn?.close?.(); }
+  }
+
+  async *sendTurn({ conversation_id, prompt }, parts, signal) {
     if (!prompt?.trim() || !conversation_id) throw new OneBotError('OneBot 私聊需要文字消息');
     if (this.pending.size >= 64) throw new OneBotError('OneBot 正在处理的请求过多，请稍后重试');
     const user_id = this.store.oneBotUser(conversation_id);
@@ -179,7 +192,7 @@ export class OneBot {
     const event = {
       self_id: this.selfId, post_type: 'message', message_type: 'private', sub_type: 'friend',
       message_id: this.nextId(), user_id, font: 0, sender: { user_id, nickname: 'ChatTPG', sex: 'unknown', age: 0 },
-      message: [{ type: 'text', data: { text: prompt } }], raw_message: escapeCQ(prompt),
+      message: [{ type: 'text', data: { text: prompt } }, ...parts], raw_message: escapeCQ(prompt),
     };
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_BYTES) throw new OneBotError('OneBot 消息过长');
     const queue = [];
