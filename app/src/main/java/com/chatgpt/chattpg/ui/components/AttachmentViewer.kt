@@ -1,13 +1,11 @@
 package com.chatgpt.chattpg.ui.components
 
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -65,7 +63,6 @@ import coil.compose.AsyncImage
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
 import java.io.File
-import java.io.FileInputStream
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,20 +91,21 @@ fun AttachmentImageViewer(
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val uri = Uri.parse(att.uri)
-                    val path = uri.path ?: return@runCatching false
-                    val bmp = FileInputStream(File(path)).use { BitmapFactory.decodeStream(it) } ?: return@runCatching false
+                    val source = File(Uri.parse(att.uri).path ?: return@runCatching false)
+                    if (!source.isFile) return@runCatching false
+                    val mime = att.mimeType.takeIf { it.startsWith("image/") && it != "image/*" } ?: "image/png"
+                    val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+                    // 原样写入，保留生成图片的真实格式（JPEG、WebP、GIF 等）
                     val values = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, "ChatTPG_${System.currentTimeMillis()}.png")
-                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        put(MediaStore.Images.Media.DISPLAY_NAME, att.name.takeIf { it.contains('.') } ?: "ChatTPG_${System.currentTimeMillis()}.$ext")
+                        put(MediaStore.Images.Media.MIME_TYPE, mime)
                         put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ChatTPG")
                     }
-                    val resolver: Context = context
-                    val inserted = resolver.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    val inserted = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                         ?: return@runCatching false
-                    resolver.contentResolver.openOutputStream(inserted)?.use { out ->
-                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    }
+                    context.contentResolver.openOutputStream(inserted)?.use { out ->
+                        source.inputStream().use { it.copyTo(out) }
+                    } ?: return@runCatching false
                     true
                 }.getOrDefault(false)
             }
@@ -117,19 +115,21 @@ fun AttachmentImageViewer(
 
     fun shareImage(att: Attachment) {
         runCatching {
-            // 通过 FileProvider 无需配置，改用 contentResolver 授权分享：先把图片复制到 cache 并使用系统分享文本兜底
+            val source = File(Uri.parse(att.uri).path ?: return)
+            // 通过 FileProvider 授予读取权限，避免 file:// Uri 在新系统上被拦截
+            val content = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", source)
             val send = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, Uri.parse(att.uri))
+                type = att.mimeType.takeIf { it.startsWith("image/") && it != "image/*" } ?: "image/*"
+                putExtra(Intent.EXTRA_STREAM, content)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(send, "分享图片"))
         }.onFailure {
-            // 回退为文字分享，避免 file:// Uri 在 StrictMode 下抛异常
+            // 回退为文字分享
             runCatching {
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "分享插画：${att.name}")
+                    putExtra(Intent.EXTRA_TEXT, "分享图片：${att.name}")
                 }, "分享"))
             }
         }

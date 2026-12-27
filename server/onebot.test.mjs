@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { once, on } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { makeServer } from './main.mjs';
 import { Store } from './store.mjs';
-import { OneBot } from './onebot.mjs';
+import { OneBot, imagePending } from './onebot.mjs';
 import { complete } from './upstream.mjs';
 
 const options = {type:'ONEBOT_V11', selfId:'17991', token:'fixture-secret', timeoutSeconds:5, replyWaitMs:200};
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+const pngSha = createHash('sha256').update(png).digest('hex');
 const request = (id, prompt='你好 [CQ:at,qq=all] &') => ({
   conversation_id:id, message_id:'message-'+id, prompt, history:[{content:'private-history'}],
   model:'unused-model', system_instruction:'private-persona', attachments:[],
@@ -50,7 +53,7 @@ async function setup(t, memoryUser = '') {
     ws.close();
     store.db.close();
   });
-  return {config,store,api,chat,connect};
+  return {config,store,api,chat,connect,url:'http://127.0.0.1:'+server.address().port+'/api'};
 }
 
 test('OneBot config is admin only, validates transport and rotates credentials on endpoint change', {timeout:6000}, async t=>{
@@ -238,4 +241,211 @@ test('OneBot reads stored documents and serves images only during the turn', {ti
   send('send_private_msg',{user_id:event.user_id,message:'received'});
   assert.match(await result,/received/);
   await assert.rejects(fetch(url));
+});
+
+test('reply images are stored as attachments; paths and URLs from actions are never read', {timeout:8000}, async t=>{
+  const {api,config,chat,connect} = await setup(t);
+  await api('config',config);
+  const {send,read} = await connect();
+  const chunks = async (id, parts, field='message') => {
+    const reply = chat(id);
+    const event = await read();
+    send('send_private_msg',{user_id:event.user_id,[field]:parts});
+    assert.equal((await read()).status,'ok');
+    return reply;
+  };
+  const inline = 'base64://'+png.toString('base64');
+  const [first, second] = await chunks('a',[
+    {type:'text',data:{text:'画好了：'}},
+    {type:'image',data:{file:inline}},
+    {type:'image',data:{file:'http://127.0.0.1:1/secret'}},
+    {type:'image',data:{file:'file:///etc/passwd'}},
+    {type:'image',data:{file:'base64://'+Buffer.from('not an image').toString('base64')}},
+    {type:'image',data:{file:'base64://%%%%'}},
+    {type:'record',data:{file:inline}},
+  ]);
+  assert.equal(first.delta,'画好了：');
+  assert.deepEqual(second.attachment,{
+    id:second.attachment.id, kind:'IMAGE', uri:'blob:'+pngSha, mimeType:'image/png', sizeBytes:png.length,
+    name:second.attachment.name, caption:'',
+  });
+  assert.match(second.attachment.name,/^生成图片_\d{8}_\d{6}\.png$/);
+  assert.deepEqual((await chunks('a',[{type:'image',data:{file:inline}},{type:'text',data:{text:'🧾 任务ID'}}]))
+    .filter(e=>!e.done).map(e=>e.delta??e.attachment?.uri), ['blob:'+pngSha,'\n🧾 任务ID']);
+  const fetched = await api('files/'+pngSha,undefined,'client');
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()),png);
+  // The string form also decodes inline images and keeps placeholders in place.
+  const cq = (await chunks('a','前 [CQ:image,file='+inline+'] 后','message')).filter(e=>!e.done);
+  assert.deepEqual(cq.map(e=>e.delta??e.attachment?.kind),['前 ','IMAGE','\n 后']);
+  assert.deepEqual((await chunks('a','[CQ:image,file=https://example.invalid/x.png]')).filter(e=>!e.done).map(e=>e.delta),['[非文本消息]']);
+  assert.deepEqual((await chunks('a',[{type:'image',data:{file:inline}}])).filter(e=>!e.done).map(e=>e.attachment.kind),['IMAGE']);
+});
+
+test('a reply that announces an image keeps the stream open for it', {timeout:8000}, async t=>{
+  const {api,config,chat,connect} = await setup(t);
+  for (const invalid of [{imageWaitMs:500},{imageWaitMs:5000},{imageWaitMs:-1},{imageWaitMs:'1000'}]) {
+    assert.equal((await api('config',{...config,...invalid})).status,400);
+  }
+  const saved = await (await api('config',{...config,imageWaitMs:1200})).json();
+  assert.equal(saved.imageWaitMs,1200);
+  const {send,read} = await connect();
+  const start = Date.now();
+  const held = chat('a');
+  const event = await read();
+  send('send_private_msg',{user_id:event.user_id,message:'已开始生图任务 [任务ID: 1a2b]'});
+  assert.equal((await read()).status,'ok');
+  await delay(350);
+  send('send_private_msg',{user_id:event.user_id,message:[{type:'text',data:{text:'生成好了'}},{type:'image',data:{file:'base64://'+png.toString('base64')}}]});
+  assert.equal((await read()).status,'ok');
+  const events = await held;
+  assert.deepEqual(events.map(e=>e.delta??e.status??e.attachment?.kind??'done'),
+    ['已开始生图任务 [任务ID: 1a2b]','image','\n\n生成好了','IMAGE','done']);
+  assert.ok(Date.now()-start < 1100, 'the image ends the hold instead of waiting for its timeout');
+  // Ordinary replies still end after the quiet period.
+  const plain = chat('b');
+  const other = await read();
+  send('send_private_msg',{user_id:other.user_id,message:'正在思考的画面很美，稍等。'});
+  assert.equal((await read()).status,'ok');
+  const began = Date.now();
+  assert.deepEqual(await plain,[{delta:'正在思考的画面很美，稍等。'},{done:true}]);
+  assert.ok(Date.now()-began < 1000);
+  // A hold that outlives its wait ends normally and keeps the stream alive meanwhile.
+  const expired = chat('c');
+  const third = await read();
+  send('send_private_msg',{user_id:third.user_id,message:'好的，马上为你绘制一张海报，请稍等图片完成'});
+  assert.deepEqual(await expired,[{delta:'好的，马上为你绘制一张海报，请稍等图片完成'},{status:'image'},{done:true}]);
+  assert.ok(Date.now()-began >= 1400);
+});
+
+test('the bridge control message starts the wait before any text arrives', {timeout:8000}, async t=>{
+  const {api,config,chat,connect,url} = await setup(t);
+  await api('config',{...config,imageWaitMs:1200});
+  const {send,read} = await connect();
+  // A control message for an unknown sender is acknowledged and dropped.
+  send('send_private_msg',{user_id:424242,message:'[[CHATTPG_IMAGE_PENDING]]'});
+  assert.equal((await read()).status,'ok');
+  const opened = Date.now();
+  const response = await fetch(url+'/chat',{method:'POST',headers:{'X-ChatTPG':'1',Authorization:'Bearer client'},body:JSON.stringify(request('bridge'))});
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  const next = async () => {
+    for (;;) {
+      const nl = buffer.indexOf('\n');
+      if (nl >= 0) { const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1); return JSON.parse(line); }
+      const {value} = await reader.read();
+      buffer += value;
+    }
+  };
+  const event = await read();
+  send('send_private_msg',{user_id:event.user_id,message:[{type:'text',data:{text:'  [[CHATTPG_IMAGE_PENDING]] '}}]});
+  assert.equal((await read()).status,'ok');
+  assert.deepEqual(await next(),{status:'image'});
+  assert.ok(Date.now()-opened < 400, 'the status is not delayed by the quiet period');
+  send('send_private_msg',{user_id:event.user_id,message:'已经在转了，稍等一下。如果生成失败我会重试。'});
+  assert.equal((await read()).status,'ok');
+  assert.equal((await next()).delta,'已经在转了，稍等一下。如果生成失败我会重试。');
+  await delay(300);
+  send('send_private_msg',{user_id:event.user_id,message:[{type:'image',data:{file:'base64://'+png.toString('base64')}}]});
+  assert.equal((await read()).status,'ok');
+  assert.equal((await next()).attachment.kind,'IMAGE');
+  assert.deepEqual(await next(),{done:true});
+  assert.equal((await (await api('state')).json()).revision,0);
+  // A failure report settles the wait instead of holding until the timeout.
+  const failing = chat('failure');
+  const second = await read();
+  send('send_private_msg',{user_id:second.user_id,message:'[[CHATTPG_IMAGE_PENDING]]'});
+  assert.equal((await read()).status,'ok');
+  send('send_private_msg',{user_id:second.user_id,message:'❌ 生成失败: 模型未返回图片'});
+  assert.equal((await read()).status,'ok');
+  const began = Date.now();
+  assert.deepEqual(await failing,[{status:'image'},{delta:'❌ 生成失败: 模型未返回图片'},{done:true}]);
+  assert.ok(Date.now()-began < 900);
+});
+
+test('image pending heuristics', () => {
+  for (const text of ['好的，正在为你生成一张赛博朋克夜景','已开始生图任务 [任务ID: 1]','这就为你画一幅水墨画','图片生成中，请稍候',
+    'Sure, generating the image now!','收到，稍等片刻，图片马上就好','已经在转了，稍等一下。赛博洪崖洞加些水彩晕染。',
+    '生图任务已经提交了（16:9 横版），渲染完成后发给你。稍等片刻。','好的，任务已提交，正在后台执行，画好后发给你']) {
+    assert.ok(imagePending(text), text);
+  }
+  for (const text of ['重庆夜景很美，画面中灯火辉煌','我可以帮你画，你想要什么风格？','让我搜索一下，请稍等','正在为你查询相关信息，如图所示',
+    '画家的作品在展厅里','The image you sent shows a cat','任务已经完成了','正在转账，请稍等','画面感很强的构图']) {
+    assert.ok(!imagePending(text), text);
+  }
+});
+
+test('replies that outlive their turn are written into the shared conversation', {timeout:8000}, async t=>{
+  const {api,config,chat,connect} = await setup(t);
+  await api('config',config);
+  const message = {id:'u1',role:'USER',content:'画一只猫',createdAt:1,status:'DONE',attachments:[]};
+  assert.equal((await api('state',{revision:0,conversations:[{id:'late',title:'生图',messages:[message],updatedAt:1,pinned:false,archived:false}],settings:null,usage:{}})).status,200);
+  const {send,read} = await connect();
+  const reply = chat('late');
+  const event = await read();
+  send('send_private_msg',{user_id:event.user_id,message:'正在为你画一只猫'});
+  assert.equal((await read()).status,'ok');
+  assert.deepEqual(await reply,[{delta:'正在为你画一只猫'},{done:true}]);
+  await delay(250);
+  send('send_private_msg',{user_id:event.user_id,message:[{type:'image',data:{file:'base64://'+png.toString('base64')}},{type:'text',data:{text:'画好了'}}]});
+  assert.equal((await read()).status,'ok');
+  send('.handle_quick_operation',{context:event,operation:{reply:'late'}});
+  assert.equal((await read()).retcode,1404);
+  send('send_msg',{user_id:event.user_id,message:'   '});
+  assert.equal((await read()).status,'failed');
+  await delay(400);
+  const state = await (await api('state')).json();
+  const messages = state.conversations[0].messages;
+  assert.equal(messages.length,2);
+  assert.equal(messages[0].id,'u1');
+  assert.equal(messages[1].role,'ASSISTANT');
+  assert.equal(messages[1].content,'画好了');
+  assert.equal(messages[1].status,'DONE');
+  assert.equal(messages[1].attachments[0].uri,'blob:'+pngSha);
+  assert.deepEqual(Buffer.from(await (await api('files/'+pngSha,undefined,'client')).arrayBuffer()),png);
+  send('send_private_msg',{user_id:event.user_id,message:'又来一条'});
+  assert.equal((await read()).status,'ok');
+  await delay(250);
+  assert.equal((await (await api('state')).json()).conversations[0].messages.length,3);
+  // Unknown senders stay rejected, and so does a conversation whose only turn was cancelled.
+  send('send_private_msg',{user_id:424242,message:'orphan'});
+  assert.equal((await read()).retcode,1404);
+  const stop = new AbortController();
+  const cancelled = chat('fresh',stop.signal);
+  const again = await read();
+  stop.abort();
+  await cancelled.catch(()=>{});
+  // The disconnect reaches the server slightly after the client has stopped waiting.
+  await delay(50);
+  send('send_private_msg',{user_id:again.user_id,message:'too late'});
+  assert.equal((await read()).retcode,1404);
+});
+
+test('a timed-out turn still receives its image, a deleted conversation does not', {timeout:8000}, async t=>{
+  const {config,store,connect} = await setup(t);
+  // The hold keeps the turn open past the deadline, as a slow generation would.
+  const bot = new OneBot({...config,imageWaitMs:5000},store);
+  t.after(()=>bot.close());
+  const seed = {id:'seed',role:'USER',content:'画一只猫',createdAt:1,status:'DONE',attachments:[]};
+  const conversation = {id:'x',title:'生图',messages:[seed],updatedAt:1,pinned:false,archived:false};
+  store.save({revision:0,conversations:[conversation],settings:null,usage:{}});
+  const {send,read} = await connect();
+  const turn = Array.fromAsync(complete({...config,timeoutSeconds:0.6},request('x'),undefined,bot));
+  const event = await read();
+  send('send_private_msg',{user_id:event.user_id,message:'正在画了'});
+  assert.equal((await read()).status,'ok');
+  await assert.rejects(turn,{name:'TimeoutError'});
+  assert.equal(bot.pending.size,0);
+  const image = [{type:'image',data:{file:'base64://'+png.toString('base64')}}];
+  send('send_private_msg',{user_id:event.user_id,message:image});
+  assert.equal((await read()).status,'ok');
+  await delay(300);
+  const messages = store.read().conversations[0].messages;
+  assert.equal(messages.length,2);
+  assert.equal(messages[1].content,'');
+  assert.equal(messages[1].attachments[0].uri,'blob:'+pngSha);
+  store.save({revision:store.revision(),conversations:[],settings:null,usage:{}});
+  send('send_private_msg',{user_id:event.user_id,message:image});
+  assert.equal((await read()).status,'ok');
+  await delay(300);
+  assert.deepEqual(store.read().conversations,[]);
 });

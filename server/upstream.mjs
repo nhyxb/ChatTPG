@@ -234,7 +234,7 @@ export async function* complete(config, request, signal, onebot) {
   if (!Number.isFinite(ms) || ms <= 0 || ms > 2_147_483_647) throw new UpstreamError('上游超时配置错误');
   const deadline = new AbortController();
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
-  const timer = setTimeout(() => deadline.abort(), ms);
+  const timer = setTimeout(() => deadline.abort(new DOMException('上游请求超时', 'TimeoutError')), ms);
   try {
     combined.throwIfAborted();
     let emitted = false;

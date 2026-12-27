@@ -1,0 +1,8 @@
+{
+  "platforms": {
+    "description": "生效的适配器 ID",
+    "hint": "只对这些平台适配器的会话发送控制消息，填写 ChatTPG 反向 WebSocket 所在的 aiocqhttp 适配器 ID，例如 chattpg。留空表示所有私聊会话。",
+    "type": "list",
+    "default": ["chattpg"]
+  }
+}

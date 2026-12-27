@@ -1,21 +1,27 @@
 package com.chatgpt.chattpg.transport
 
 import com.chatgpt.chattpg.BuildConfig
+import com.chatgpt.chattpg.data.model.Attachment
+import com.chatgpt.chattpg.data.model.AttachmentKind
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.TransportConfig
 import com.chatgpt.chattpg.data.model.TransportType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import kotlinx.serialization.json.*
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -36,7 +42,7 @@ internal object ServerApi {
 }
 
 /** All upstream selection and credentials stay on the server. */
-class ServerTransport : ChatTransport {
+class ServerTransport(private val fetchBlob: (suspend (String) -> File?)? = null) : ChatTransport {
     override val type = TransportType.SERVER
     private val client = ServerApi.http.newBuilder().readTimeout(320, TimeUnit.SECONDS).build()
 
@@ -64,30 +70,55 @@ class ServerTransport : ChatTransport {
             }
         }
         val call = client.newCall(ServerApi.request("chat").post(body.toString().toRequestBody(ServerApi.json)).build())
-        call.enqueue(object : okhttp3.Callback {
-            override fun onFailure(call: okhttp3.Call, e: IOException) { close(e) }
-            override fun onResponse(call: okhttp3.Call, response: Response) {
-                try {
-                    response.use {
-                        with(ServerApi) { it.requireSuccess() }
-                        val source = it.body?.source() ?: throw IOException("服务端没有返回内容")
-                        while (true) {
-                            val line = source.readUtf8Line() ?: throw IOException("服务端回复中断")
-                            val event = Json.parseToJsonElement(line).jsonObject
-                            event["error"]?.let { throw IOException(it.jsonPrimitive.content) }
-                            if (event["done"]?.jsonPrimitive?.booleanOrNull == true) {
-                                trySendBlocking(StreamEvent.Completed())
-                                close()
-                                return
-                            }
-                            if (trySendBlocking(StreamEvent.TextDelta(event.getValue("delta").jsonPrimitive.content)).isFailure) return
+        // The reader runs in the producer scope so it can suspend for attachment downloads.
+        // Cancelling the collector cancels it too; awaitClose then aborts the socket.
+        launch {
+            try {
+                call.execute().use { response ->
+                    with(ServerApi) { response.requireSuccess() }
+                    val source = response.body?.source() ?: throw IOException("服务端没有返回内容")
+                    while (true) {
+                        ensureActive()
+                        val line = source.readUtf8Line() ?: throw IOException("服务端回复中断")
+                        val event = Json.parseToJsonElement(line).jsonObject
+                        event["error"]?.let { throw IOException(it.jsonPrimitive.content) }
+                        if (event["done"]?.jsonPrimitive?.booleanOrNull == true) break
+                        // Keepalive lines carry none of these fields.
+                        val produced = when {
+                            event.containsKey("delta") -> StreamEvent.TextDelta(event.getValue("delta").jsonPrimitive.content)
+                            event["status"]?.jsonPrimitive?.contentOrNull == "image" -> StreamEvent.Pending("正在生成图片")
+                            event.containsKey("attachment") -> event.getValue("attachment").jsonObject
+                                .let { produce(it) }?.let { StreamEvent.AttachmentProduced(it) }
+                            else -> null
                         }
+                        if (produced != null && trySendBlocking(produced).isFailure) return@use
                     }
-                } catch (e: Exception) { close(e) }
-            }
-        })
+                    trySendBlocking(StreamEvent.Completed())
+                    close()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { close(e) }
+        }
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
+
+    /** A produced image is cached locally; when that fails the sync layer fetches it later. */
+    private suspend fun produce(a: JsonObject): Attachment? {
+        val uri = a["uri"]?.jsonPrimitive?.contentOrNull ?: return null
+        fun text(key: String) = a[key]?.jsonPrimitive?.contentOrNull
+        val attachment = Attachment(
+            id = text("id") ?: uri,
+            kind = AttachmentKind.IMAGE,
+            uri = uri,
+            name = text("name") ?: "图片",
+            mimeType = text("mimeType") ?: "",
+            sizeBytes = a["sizeBytes"]?.jsonPrimitive?.longOrNull ?: 0L
+        )
+        if (!uri.startsWith("blob:")) return attachment
+        val file = runCatching { fetchBlob?.invoke(uri.removePrefix("blob:")) }.getOrNull() ?: return attachment
+        return attachment.copy(uri = file.toURI().toASCIIString(), sizeBytes = file.length())
+    }
 
     override suspend fun checkStatus(config: TransportConfig) = kotlinx.coroutines.withContext(Dispatchers.IO) {
         runCatching {

@@ -101,6 +101,7 @@ fun MessageItem(
     onSwitchMockAndRetry: () -> Unit,
     onImageClick: (List<Attachment>, Int) -> Unit,
     onShareMessage: (ChatMessage) -> Unit,
+    imagePending: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalChatColors.current
@@ -225,6 +226,36 @@ fun MessageItem(
                             showCursor = message.status == MessageStatus.STREAMING,
                             fontSizeSp = 16f
                         )
+                    }
+                }
+
+                // 助手回复携带的图片（如生成结果）紧跟在正文之后
+                if (message.attachments.isNotEmpty()) {
+                    MessageAttachments(
+                        attachments = message.attachments,
+                        onImageClick = onImageClick,
+                        onFileClick = { previewFile = it },
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = imagePending && message.status == MessageStatus.STREAMING,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(100)) + shrinkVertically(tween(165))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(24.dp).scale(1.65f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        ShimmerText(text = "正在生成图片…", fontSize = 15.sp)
                     }
                 }
 

@@ -1,6 +1,6 @@
 # 服务端到上游的协议
 
-`upstream.mjs` 导出 `async function* complete(config, request, signal, onebot)`，仅 OneBot 模式需要服务端传入共享的 `onebot` 实例。每次产出一个非空的文本增量，调用者按顺序直接拼接。没有收到任何文本、网络或协议出错时抛异常，不自动重发请求或回退到模拟模式。运行环境为 Node.js ≥ 22.13 和 `ws` 8。在 `server` 目录用 `node --test` 跑本地仿真测试，不需要真实密钥。
+`upstream.mjs` 导出 `async function* complete(config, request, signal, onebot)`，仅 OneBot 模式需要服务端传入共享的 `onebot` 实例。每次产出一个非空的文本增量，调用者按顺序直接拼接；OneBot 回复携带图片时还会产出 `{attachment}`、`{status:"image"}` 与空心跳对象，`/api/chat` 原样作为 NDJSON 事件下发。没有收到任何文本、网络或协议出错时抛异常，不自动重发请求或回退到模拟模式。运行环境为 Node.js ≥ 22.13 和 `ws` 8。在 `server` 目录用 `node --test` 跑本地仿真测试，不需要真实密钥。
 
 - `config`：`type`、`endpoint`（完整接口 URL，不会自动补路径）、`token`（只填原始值）、`model`（非空时覆盖请求模型）、`timeoutSeconds`（整个请求的秒数，包括握手、读取、轮询和等待）。
 - `request`：`conversation_id`、`message_id`、`prompt`、`model`、`system_instruction`、`history: [{role, content}]`、`attachments: [{name, mimeType, uri}]`。
@@ -45,18 +45,29 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
   "token": "<OneBot 访问令牌>",
   "selfId": "10001",
   "replyWaitMs": 1800,
-  "timeoutSeconds": 90
+  "imageWaitMs": 120000,
+  "timeoutSeconds": 200
 }
 ```
 
 - `selfId` 是 1 到 12 位的正整数，同一 AstrBot 实例上的不同机器人应使用不同 ID。握手发送 `X-Self-ID`、`X-Client-Role: Universal`，配置令牌时使用 `Authorization: Bearer <token>`。服务端维持共享连接，每 15 秒发心跳，断线后自动重连，已发出的消息不会重放。
 - 每个 `conversation_id` 对应一个随机生成的虚拟用户 ID。映射保存在 SQLite，重启服务后继续生效。不同会话可并发，同一会话一次只能等待一条请求。切换自 OpenAPI 时，AstrBot 会从新的私聊上下文开始。
-- 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。无文字时自动请求描述图片或概括附件。收到非文本回复时显示「[非文本消息]」。
+- 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。无文字时自动请求描述图片或概括附件。回复中的其他非文本段显示「[非文本消息]」。
 - 服务端仅从自己的 SQLite 读取 `blob:<sha256>`。PNG、JPEG 和 WebP 通过 `image` 段转交同机 AstrBot，使用独立的随机回环端口和随机路径，本轮结束、取消或超时后关闭。需要视觉模型，不能使用远程 OneBot 或相互隔离的网络命名空间。
 - UTF-8 文本、PDF、DOCX 和 XLSX 在独立子进程中读取。正文与文件名编码为 JSON 附在提问后，合计最多 48000 字符。文件内容属于不可信输入，启用具有写入权限的插件时请谨慎处理外部文档。单次最多 8 件，每件 16 MiB，合计 32 MiB。PDF 限 150 页，Office 解压所需 XML 限 12 MiB。表格读取单元格值，不计算公式。解析超时、无正文或超限时返回错误，不发送部分结果。
 - 使用 AstrBot 内置 Agent 联网搜索时，在对应配置的 `provider_settings` 中开启 `buffer_intermediate_messages`，关闭 `streaming_response`、`show_tool_use_status` 和 `show_tool_call_result`，并关闭平台分段回复。这样会在本轮结束时合并过渡语和最终答案，避免把“我查一下”当成完整回复。普通聊天可以沿用原来的 `replyWaitMs`，工具执行时间计入 `timeoutSeconds`。
 - 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。如果插件单独发送多条消息，过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
 - 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。
+
+### 回复中的图片（生成图片）
+
+生成图片通常在回合的文字之后很久才送达。服务端把回复里的 `image` 段（`file` 为 `base64://` 内联数据，PNG、JPEG、WebP、GIF，单张不超过 16 MiB）存入附件库，并以 `{attachment}` 事件下发，字段与同步状态里的附件一致（`uri` 为 `blob:<sha256>`）。不读取动作里的文件路径或媒体 URL，无法识别的段显示「[非文本消息]」。单个回合最多 9 张、合计 64 MiB。
+
+- **等待图片**：`imageWaitMs` 为 0 时关闭等待，回合照旧在静默 `replyWaitMs` 后结束。开启后（1000 至 300000 毫秒，须小于总超时），以下两种情况会让服务端在静默后保持连接：回复文字命中「正在生图」类措辞；或收到桥接插件的控制消息。等待期间每 15 秒下发一个空的 `{}` 心跳，防止代理断开空闲连接。
+- **控制消息**：`astrbot_plugin_chattpg_bridge`（本仓库 `server/astrbot-bridge/`）在 AstrBot 的 `generate_image` 工具接受任务的那一刻，向同一会话发送文本 `[[CHATTPG_IMAGE_PENDING]]`。服务端收到后立即下发 `{status:"image"}`，控制消息本身不会显示给用户，也不写入会话记录。它比按措辞判断可靠，因为模型的措辞并不固定。
+- **回合何时结束**：进入等待后，只有图片本身或失败报告（含「❌」或「生成失败」等字样）送达才结束回合；模型自己的进度文字不会。超过 `imageWaitMs` 仍未结束则正常收尾。
+- **晚到的图片**：回合结束后 15 分钟内到达的回复，会聚合一个静默周期后写入该会话的共享状态（新建一条助手消息），客户端在下次同步时收到。没有收到过任何回复的回合（被取消、上游离线）不接受晚到回复。WebUI 的测试会话不在共享状态里，晚到的图片会被丢弃。
+- 客户端：`{status:"image"}` 用于显示「正在生成图片」，`{attachment}` 追加到当前助手消息。忽略未知字段即可向后兼容。
 
 ### OneBot 私人工作区记忆（可选）
 

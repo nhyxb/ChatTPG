@@ -48,11 +48,13 @@ async function chat(store, req, res, getOneBot, memoryUser) {
   try {
     const stream = complete(config, {conversation_id,message_id,prompt,model,system_instruction,history,attachments,workspace}, abort.signal, getOneBot());
     let received = false;
-    for await (const delta of stream) {
+    // Text arrives as strings; OneBot also yields images, status hints and keepalive objects.
+    for await (const item of stream) {
       if (abort.signal.aborted) return;
-      if (!delta) continue;
+      const event = typeof item === 'string' ? (item ? {delta: item} : null) : item;
+      if (!event) continue;
       received = true;
-      if (!res.write(JSON.stringify({delta})+'\n')) await once(res,'drain',{signal:abort.signal});
+      if (!res.write(JSON.stringify(event)+'\n')) await once(res,'drain',{signal:abort.signal});
     }
     res.end(JSON.stringify(received ? {done:true} : {error:'上游未返回文本'})+'\n');
   } catch (err) {
@@ -83,7 +85,7 @@ export function makeServer(store, {clientToken = '', adminToken = '', memoryUser
   const server = createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const json = (data,status=200) => {
       res.writeHead(status, {'Content-Type':'application/json; charset=utf-8'});
       res.end(JSON.stringify(data));

@@ -51,7 +51,7 @@ export class Store {
     const {token, ...config} = this.config();
     return {...config, hasToken: Boolean(token)};
   }
-  configure({type, endpoint = '', token, model = '', timeoutSeconds = 90, selfId = '10001', replyWaitMs = 1800}) {
+  configure({type, endpoint = '', token, model = '', timeoutSeconds = 90, selfId = '10001', replyWaitMs = 1800, imageWaitMs = 0}) {
     requireValue(['MOCK','WEBSOCKET','WEBHOOK','HTTP_LONG_POLL','ASTRBOT','ONEBOT_V11'].includes(type), '未知协议');
     requireValue(string(endpoint) && string(model) && integer(timeoutSeconds) && timeoutSeconds >= 5 && timeoutSeconds <= 300, '超时范围为 5 到 300 秒');
     if (type === 'MOCK') endpoint = '';
@@ -64,6 +64,8 @@ export class Store {
         requireValue((string(selfId) || integer(selfId)) && /^[1-9]\d{0,11}$/.test(String(selfId)), '虚拟机器人 ID 应为 1 到 12 位正整数');
         requireValue(integer(replyWaitMs) && replyWaitMs >= 200 && replyWaitMs <= 30000 &&
           replyWaitMs < timeoutSeconds * 1000, '分段等待应为 200 到 30000 毫秒且小于总超时');
+        requireValue(integer(imageWaitMs) && (imageWaitMs === 0 || imageWaitMs >= 1000 && imageWaitMs <= 300000 &&
+          imageWaitMs < timeoutSeconds * 1000), '生图等待应为 0 或 1000 到 300000 毫秒且小于总超时');
       }
     }
     const old = this.config();
@@ -72,7 +74,7 @@ export class Store {
     const config = {type, endpoint, token: type === 'MOCK' ? '' : token, model, timeoutSeconds};
     if (type === 'ONEBOT_V11') {
       requireValue(/^[\x21-\x7e]*$/.test(token), 'OneBot 密钥不能包含空格或非 ASCII 字符');
-      Object.assign(config, {selfId: String(selfId), replyWaitMs, model: ''});
+      Object.assign(config, {selfId: String(selfId), replyWaitMs, imageWaitMs, model: ''});
     }
     const data = JSON.stringify(config);
     this.db.prepare('INSERT OR REPLACE INTO config VALUES(1, ?)').run(data);
@@ -128,6 +130,18 @@ export class Store {
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
     return {revision: revision + 1};
+  }
+  // A reply the upstream delivers after its stream ended, such as a generated image,
+  // joins the shared state directly so every client receives it on the next sync.
+  appendMessage(conversationId, message) {
+    const state = this.read();
+    const index = state.conversations.findIndex(c => c.id === conversationId);
+    if (index < 0) return false;
+    const conversations = state.conversations.slice();
+    const chat = conversations[index];
+    conversations[index] = {...chat, messages: [...chat.messages, message], updatedAt: message.createdAt};
+    this.save({...state, conversations});
+    return true;
   }
   hasBlob(id) { return Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE id=?').get(id)); }
   blobSize(id) { return this.db.prepare('SELECT length(content) AS size FROM blobs WHERE id=?').get(id)?.size; }

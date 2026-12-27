@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const types = {
-  ONEBOT_V11:['OneBot v11','ChatTPG 主动连接 AstrBot，按会话模拟独立私聊，支持图片及文档。模型、人格和插件由 AstrBot 管理。','ws://127.0.0.1:6199/ws','M8 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3m8-16h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M7 12h10m-4-4 4 4-4 4'],
+  ONEBOT_V11:['OneBot v11','ChatTPG 主动连接 AstrBot，按会话模拟独立私聊，支持发送图片与文档，也能接收生成的图片。模型、人格和插件由 AstrBot 管理。','ws://127.0.0.1:6199/ws','M8 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3m8-16h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M7 12h10m-4-4 4 4-4 4'],
   MOCK:['模拟回复','不调用外部服务。可以用它检查手机、服务端和消息流是否连通。','','M4 4h16v13H9l-5 4z M8 9h8m-8 4h4'],
   WEBSOCKET:['WebSocket','建立连接后发送 JSON，按消息帧接收文本增量。','wss://example.org/ws','M3 8h17l-4-4m5 12H4l4 4'],
   WEBHOOK:['Webhook','向接口发送一次 POST 请求，接收 JSON、纯文本或 SSE 流。','https://example.org/webhook','M12 8a3 3 0 1 0-.1 0M6 20a3 3 0 1 0-.1 0M18 20a3 3 0 1 0-.1 0M8 14l3-6m2 0 3 6m-7 3h6'],
@@ -67,9 +67,11 @@ function choose(type) {
   $('model').value = saved ? config.model : '';
   $('modelField').hidden = onebot;
   $('botField').hidden = $('selfId').disabled = !onebot;
-  $('waitField').hidden = $('replyWaitMs').disabled = !onebot;
+  $('waitField').hidden = $('replyWaitMs').disabled = $('imageWait').disabled = !onebot;
   $('selfId').value = config.selfId ?? '10001';
   $('replyWaitMs').value = config.replyWaitMs ?? 1800;
+  // Suggest a wait that fits the saved timeout when none has been configured yet.
+  $('imageWait').value = config.imageWaitMs ?? Math.max(0, Math.min(120000, (config.timeoutSeconds - 30) * 1000));
   $('timeout').value = config.timeoutSeconds;
   $('clearBox').hidden = !existing;
   $('clear').checked = false;
@@ -113,6 +115,9 @@ $('config').onsubmit = action(async () => {
     body.selfId = $('selfId').value.trim();
     body.replyWaitMs = Number($('replyWaitMs').value);
     if (body.replyWaitMs >= body.timeoutSeconds * 1000) throw Error('分段等待必须短于总超时');
+    body.imageWaitMs = Number($('imageWait').value || 0);
+    if (body.imageWaitMs && (body.imageWaitMs < 1000 || body.imageWaitMs >= body.timeoutSeconds * 1000))
+      throw Error('生图等待应为 1000 到 300000 毫秒且短于总超时，0 表示关闭');
   }
   if ($('clear').checked) body.token = '';
   else if ($('token').value) body.token = $('token').value;
@@ -170,13 +175,35 @@ $('picker').onchange = e=>{addFiles(e.target.files);e.target.value='';};
 $('test').ondragover = e=>e.preventDefault();
 $('test').ondrop = e=>{e.preventDefault();addFiles(e.dataTransfer.files);};
 $('test').onpaste = e=>{if(!$('media').hidden && e.clipboardData.files.length){e.preventDefault();addFiles(e.clipboardData.files);}};
+// Generated images are blob references fetched with the page's credential.
+const objectUrls = new Set(), recordUrls = new Set();
+async function picture(a, urls = objectUrls) {
+  const link = document.createElement('a');
+  link.target = '_blank';
+  link.title = a.name || '查看原图';
+  link.className = 'picture';
+  const img = document.createElement('img');
+  img.alt = a.name || '图片';
+  link.append(img);
+  const url = URL.createObjectURL(await (await api(`files/${a.uri.slice(5)}`)).blob());
+  urls.add(url);
+  link.href = url;
+  img.src = url;
+  return link;
+}
+const viewport = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting && e.target._load) { viewport.unobserve(e.target); e.target._load(); }
+}, {rootMargin:'400px'});
 $('test').onsubmit = action(async () => {
   const attachments = [...files].map(f=>f.attachment);
   if (attachments.some(a=>!a)) throw Error('请等待上传完成，或重试失败的附件');
   if (!attachments.length && !$('prompt').value.trim()) throw Error('请先输入消息或选择附件');
   $('send').disabled = true;
-  $('reply').hidden = false;
-  $('reply').textContent = '正在等待回复…';
+  const out = $('reply');
+  const body = document.createTextNode('正在等待回复…');
+  out.replaceChildren(body);
+  out.hidden = false;
+  const pending = () => out.querySelector('.pending')?.remove();
   try {
     const response = await api('chat',{attachments,prompt:$('prompt').value, conversation_id:`test-${Date.now()}`, message_id:`msg-${Date.now()}`},'POST');
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -189,12 +216,19 @@ $('test').onsubmit = action(async () => {
       for (const line of lines) {
         const event = JSON.parse(line);
         if (event.error) throw Error(event.error);
-        if (event.done) { clearFiles(); return; }
-        text += event.delta;
-        $('reply').textContent = text;
+        if (event.delta) text += event.delta;
+        body.data = text;
+        if (event.status === 'image' && !out.querySelector('.pending')) {
+          const hint = document.createElement('div');
+          hint.className = 'pending';
+          hint.textContent = '正在生成图片…';
+          out.append(hint);
+        }
+        if (event.attachment) picture(event.attachment).then(node => { pending(); out.append(node); }).catch(e => notice(e.message,true));
+        if (event.done) { pending(); clearFiles(); return; }
       }
     }
-  } catch(e) { $('reply').textContent = e.message; }
+  } catch(e) { pending(); out.append(e.message); }
   finally { $('send').disabled = false; }
 });
 async function download(a) {
@@ -212,6 +246,8 @@ async function change(id, patch) {
   notice('已保存，客户端将在下次同步时更新。');
 }
 function draw() {
+  for (const url of recordUrls) URL.revokeObjectURL(url);
+  recordUrls.clear();
   const q = $('filter').value.toLowerCase();
   const list = state.conversations.filter(c => c.title.toLowerCase().includes(q) || c.messages.some(m=>m.content.toLowerCase().includes(q)))
     .sort((a,b)=>b.pinned-a.pinned || b.updatedAt-a.updatedAt);
@@ -234,7 +270,25 @@ function draw() {
   for (const m of c.messages) {
     const block = element('section','');
     block.append(element('b',m.role==='USER'?'我':'ChatTPG'),document.createTextNode(m.content || m.errorMessage || ''));
-    for (const a of m.attachments) block.append(element('button',`下载 ${a.name}`,()=>download(a)));
+    const pictures = element('div',''); pictures.className='pictures';
+    const downloads = [];
+    for (const a of m.attachments) {
+      const button = element('button',`下载 ${a.name}`,()=>download(a));
+      if (a.kind !== 'IMAGE' || a.uri === 'missing') { downloads.push(button); continue; }
+      const link = element('a',''); link.target = '_blank'; link.title = '查看原图';
+      const img = document.createElement('img'); img.alt = a.name; img.loading = 'lazy';
+      link.append(img); pictures.append(link); downloads.push(button);
+      // Thumbnails are fetched only when they scroll near the viewport.
+      img._load = async () => {
+        try {
+          const url = URL.createObjectURL(await (await api(`files/${a.uri.slice(5)}`)).blob());
+          recordUrls.add(url); link.href = url; img.src = url;
+        } catch(e) { img.alt = `${a.name}（加载失败）`; }
+      };
+      viewport.observe(img);
+    }
+    if (pictures.childElementCount) block.append(pictures);
+    block.append(...downloads);
     $('messages').append(block);
   }
 }

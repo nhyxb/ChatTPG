@@ -108,6 +108,13 @@ internal class ServerSync(directory: File) {
     private fun download(a: Attachment): Attachment {
         val id = a.uri.removePrefix("blob:")
         if (id == "missing") return a.copy(uri = "")
+        return a.copy(uri = fetch(id).toURI().toASCIIString())
+    }
+
+    /** 服务端文件的本地缓存，按 SHA-256 校验；同步与实时回复共用。 */
+    suspend fun fetchBlob(id: String): File = withContext(Dispatchers.IO) { fileLock.withLock { fetch(id) } }
+
+    private fun fetch(id: String): File {
         if (!digest.matches(id)) throw IOException("附件编号无效")
         val target = File(downloads, id)
         if (!target.exists()) {
@@ -117,9 +124,12 @@ internal class ServerSync(directory: File) {
                 val input = response.body?.byteStream() ?: throw IOException("附件下载失败")
                 tmp.outputStream().use { input.copyTo(it) }
             }
-            if (hash(tmp) != id || !tmp.renameTo(target)) throw IOException("附件校验失败")
+            if (hash(tmp) != id || !tmp.renameTo(target)) {
+                tmp.delete()
+                throw IOException("附件校验失败")
+            }
         }
-        return a.copy(uri = target.toURI().toASCIIString())
+        return target
     }
 
     private fun SyncState.mapFiles(transform: (Attachment) -> Attachment) = copy(conversations = conversations.map { c ->

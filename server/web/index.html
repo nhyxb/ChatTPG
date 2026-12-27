@@ -30,6 +30,8 @@
             <div id="waitField" hidden>
               <label>分段等待（毫秒）<input id="replyWaitMs" type="number" min="200" max="30000" required disabled></label>
               <p>收到一条回复后继续等候下一段。如果 AstrBot 启用了分段回复，请设为略长于最长分段间隔。</p>
+              <label>生图等待（毫秒）<input id="imageWait" type="number" min="0" max="300000" step="1000" required disabled></label>
+              <p>回复提到正在生成图片时，继续保持连接等候图片回传，填 0 关闭。总超时需要大于生图等待加上模型响应的时间。</p>
             </div>
           </div>
           <div class="actions"><button class="primary" id="save">保存并启用</button><button type="button" id="reset">还原配置</button></div>

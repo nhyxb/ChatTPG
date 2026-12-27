@@ -194,6 +194,7 @@ fun ChatScreen(
                             },
                             onImageClick = onImageViewer,
                             onShareMessage = onShareMessage,
+                            imagePending = msg.id in state.pendingImages,
                             modifier = Modifier.animateItem()
                         )
                     }

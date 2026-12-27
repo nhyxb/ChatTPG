@@ -30,6 +30,8 @@ sealed interface StreamEvent {
     data class Thinking(val hint: String = "正在思考") : StreamEvent
     data class ReasoningDelta(val delta: String) : StreamEvent
     data class TextDelta(val delta: String) : StreamEvent
+    /** 后台结果仍在进行（例如图片生成中），回复尚未结束。 */
+    data class Pending(val hint: String) : StreamEvent
     data class AttachmentProduced(val attachment: Attachment) : StreamEvent
     data class Completed(val finishReason: String = "stop") : StreamEvent
     data class Failed(val message: String, val retryable: Boolean = true) : StreamEvent

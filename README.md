@@ -18,6 +18,7 @@ ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用�
 - **对话**：流式回复、思考态动效、停止生成、重新生成、点赞点踩、系统 TTS 朗读，长按消息可复制、朗读或重新生成。
 - **Markdown**：自研解析与渲染，支持标题、强调、列表与任务列表、引用、表格横向滚动、代码块语法高亮与一键复制。旧版渲染示例包括[图文排版](docs/screenshots/markdown_top.png)和[代码高亮与表格](docs/screenshots/markdown.png)。
 - **附件**：点击「+」可拍照、多选照片或选择文件。「插件」中保留了示例图片、示例文档和快捷话题。消息内多图横滑，全屏查看器支持缩放、翻页、分享与保存；Markdown 文件可切换渲染预览与原文。
+- **生成图片**：接入 AstrBot 生图插件后，直接说「帮我画一张…」或上传图片后说「把这张图改成水彩画」，生成的图片显示在回复中，等待期间有生成中提示，可查看原图、保存到相册或分享。
 - **会话管理**：侧栏新建、搜索、重命名、置顶、分享和删除，从左缘滑出。
 - **设置**：深色 / 浅色 / 跟随系统、字号、回车发送、触感反馈、朗读音色与语速、个人资料等，支持关键词搜索。
 - **离线可用**：本机保留完整副本，断网时的修改在恢复连接后自动合并。
@@ -47,7 +48,7 @@ flowchart LR
 | `app/src/main/java/com/chatgpt/chattpg/data/` | 数据模型、本地存储、服务端同步与三方合并 |
 | `app/src/main/java/com/chatgpt/chattpg/transport/` | 服务端传输与本地模拟传输 |
 | `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`more`（更多）、`settings`（设置）、`components`（控件、Markdown、附件）、`navigation`（导航）、`theme`（配色与动效） |
-| `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）和 `web/`（WebUI） |
+| `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）、`web/`（WebUI）和 `astrbot-bridge/`（AstrBot 生图桥接插件） |
 | `server/PROTOCOLS.md` | 六种上游的请求与响应约定 |
 | `docs/screenshots/` | README 截图 |
 
@@ -129,7 +130,9 @@ adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 
 **OneBot v11** 让 ChatTPG 以虚拟私聊身份使用 AstrBot 的模型、人格和插件。先在 AstrBot 新增 OneBot v11（aiocqhttp）反向 WebSocket 适配器，设置独立访问令牌。同机部署时可只监听 `127.0.0.1:6199`。在 ChatTPG 的「上游接入」选择「OneBot v11」，填入 `ws://127.0.0.1:6199/ws` 和相同的令牌。保存并等到「已连接」后，发送 `/sid` 检查私聊身份。测试消息可能保存在 AstrBot。
 
-切换协议会保留 ChatTPG 的聊天记录，AstrBot 端会启用独立的私聊上下文。上述回环地址指运行 ChatTPG 服务端的主机。通用上游只收到文件元数据及 `blob:` 引用，AstrBot OpenAPI 只转发文字。OneBot 可发送图片和文档正文。配置、分段回复和限制见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
+切换协议会保留 ChatTPG 的聊天记录，AstrBot 端会启用独立的私聊上下文。上述回环地址指运行 ChatTPG 服务端的主机。通用上游只收到文件元数据及 `blob:` 引用，AstrBot OpenAPI 只转发文字。OneBot 可发送图片和文档正文，也能接收回复中的图片。配置、分段回复和限制见 [server/PROTOCOLS.md](server/PROTOCOLS.md)。
+
+**生成图片（文生图 / 图生图）** 使用 AstrBot 的 [通用生图插件](https://github.com/railgun19457/astrbot_plugin_image_generation)（要求 AstrBot ≥ 4.30.4）。在 AstrBot 中安装该插件并配置生图供应商，再安装本仓库提供的 [`server/astrbot-bridge`](server/astrbot-bridge) 桥接插件：生图任务一提交，它就通知 ChatTPG 服务端进入等待，客户端立即显示「正在生成图片」。然后在「上游接入」把「总超时」调到大于生图耗时加上模型响应时间（例如 200 秒），「生图等待」设为略小于总超时（例如 120000 毫秒）。之后用自然语言描述想要的图片即可，上传图片后再描述改法就是图生图。没有桥接插件时，服务端按回复措辞判断是否等待，图片晚到则会写入会话记录。
 
 ## 服务端
 
@@ -240,6 +243,7 @@ node server/fixture.mjs
 - 内置示例会话的 ID 是随机生成的。两台设备各自恢复过示例再同步，会保留两份标题相同的示例，需要手动删除其中一份。
 - Android 选中附件后即上传至共享服务端。发送时 OneBot 会把图片和文档正文交给 AstrBot 与配置的模型，删除本地附件不会撤回已发送的内容。
 - OneBot 单次最多 8 个附件，解析上限为单件 16 MiB、合计 32 MiB。图片需同机 AstrBot 与视觉模型。文档支持 UTF-8 文本、代码、文字版 PDF（最多 150 页）、DOCX 正文和 XLSX 单元格值。暂不支持扫描件 OCR、加密文件和旧版 Office 格式。
+- 生成图片由 AstrBot 侧的生图插件调用外部模型完成，费用与内容审核取决于所配置的供应商。回复最多接收 9 张、合计 64 MiB 的图片；超出「生图等待」仍未到达的图片，会在 15 分钟内到达时追加到该会话。
 
 ## 许可证
 

@@ -56,7 +56,9 @@ data class ChatUiState(
     val importingCount: Int = 0,
     val usageCountToday: Int = 0,
     val transportTesting: Boolean = false,
-    val transportStatus: TransportStatus? = null
+    val transportStatus: TransportStatus? = null,
+    /** 正在等待后台结果（如图片生成）的助手消息 ID，仅存在于内存。 */
+    val pendingImages: Set<String> = emptySet()
 ) {
     val activeConversation: Conversation?
         get() = activeConversationId?.let { id -> conversations.firstOrNull { it.id == id } }
@@ -102,7 +104,7 @@ internal inline fun ChatUiState.editMessage(
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val conversationStore = ConversationStore(application)
-    private val server: ChatTransport by lazy { ServerTransport() }
+    private val server: ChatTransport by lazy { ServerTransport(sync::fetchBlob) }
     private val sync = ServerSync(application.filesDir)
     private val syncRequests = Channel<Unit>(Channel.CONFLATED)
     private var syncedUsage = emptyMap<String,Int>()
@@ -310,6 +312,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         streamJobs.remove(key)?.cancel()
         _uiState.update { state ->
             state.copy(
+                pendingImages = state.pendingImages - activeMsg.id,
                 conversations = state.conversations.map { conv ->
                     if (conv.id != convId) conv else conv.copy(
                         messages = conv.messages.map { msg ->
@@ -412,10 +415,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             dirty = true
                             flush(force = false)
                         }
+                        is StreamEvent.Pending -> {
+                            if (waitingForText) {
+                                waitingForText = false
+                                updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.STREAMING) }
+                            }
+                            _uiState.update { state ->
+                                if (assistantMsgId in state.pendingImages) state
+                                else state.copy(pendingImages = state.pendingImages + assistantMsgId)
+                            }
+                        }
                         is StreamEvent.AttachmentProduced -> {
                             producedAttachments.add(event.attachment)
                             dirty = true
                             flush(force = true)
+                            clearPendingImage(convId, assistantMsgId)
                         }
                         is StreamEvent.Completed -> {
                             flush(force = true)
@@ -434,13 +448,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 flush(force = true)
-                // 流结束后兜底：若没有任何事件到达（例如空流）
+                // 流结束后兜底：若没有任何事件到达（例如空流）；只带图片的回复不补占位文字
                 updateMessage(convId, assistantMsgId) {
                     if (it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING) {
-                        if (it.content.isBlank() && it.status != MessageStatus.ERROR) it.copy(status = MessageStatus.DONE, content = it.content.ifBlank { "（本次回复为空）" })
+                        if (it.content.isBlank() && it.attachments.isEmpty() && it.status != MessageStatus.ERROR) it.copy(status = MessageStatus.DONE, content = it.content.ifBlank { "（本次回复为空）" })
                         else it.copy(status = MessageStatus.DONE)
                     } else it
                 }
+                clearPendingImage(convId, assistantMsgId)
                 persistNow()
             } catch (ce: CancellationException) {
                 // 用户主动停止由 stopGenerating 处理状态；协程取消时不重复写入
@@ -450,12 +465,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 updateMessage(convId, assistantMsgId) {
                     it.copy(status = MessageStatus.ERROR, errorMessage = e.message ?: "网络请求失败")
                 }
+                clearPendingImage(convId, assistantMsgId)
                 persistNow()
             } finally {
                 streamJobs.remove(jobKey)
             }
         }
         streamJobs[jobKey] = job
+    }
+
+    private fun clearPendingImage(vararg messageIds: String) {
+        _uiState.update { state ->
+            if (messageIds.any { it in state.pendingImages }) state.copy(pendingImages = state.pendingImages - messageIds.toSet()) else state
+        }
     }
 
     private suspend fun persistNow() {
