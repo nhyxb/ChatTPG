@@ -1,5 +1,5 @@
 import { prepareTurn, AttachmentError } from './attachments.mjs';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -184,14 +184,16 @@ export class OneBot {
     } finally { turn?.close?.(); }
   }
 
-  async *sendTurn({ conversation_id, prompt }, parts, signal) {
+  async *sendTurn({ conversation_id, prompt, workspace }, parts, signal) {
     if (!prompt?.trim() || !conversation_id) throw new OneBotError('OneBot 私聊需要文字消息');
     if (this.pending.size >= 64) throw new OneBotError('OneBot 正在处理的请求过多，请稍后重试');
-    const user_id = this.store.oneBotUser(conversation_id);
+    // Keep OneBot routing independent of the shared LivingMemory identity.
+    const ephemeral = workspace?.history === false;
+    const user_id = this.store.oneBotUser(ephemeral ? randomUUID() : conversation_id, workspace?.memory === false);
     if (this.pending.has(user_id)) throw new OneBotError('此会话正在等待 OneBot 回复');
     const event = {
       self_id: this.selfId, post_type: 'message', message_type: 'private', sub_type: 'friend',
-      message_id: this.nextId(), user_id, font: 0, sender: { user_id, nickname: 'ChatTPG', sex: 'unknown', age: 0 },
+      message_id: this.nextId(), user_id, font: 0, sender: { user_id, nickname: workspace?.nickname ?? 'ChatTPG', sex: 'unknown', age: 0 },
       message: [{ type: 'text', data: { text: prompt } }, ...parts], raw_message: escapeCQ(prompt),
     };
     if (Buffer.byteLength(JSON.stringify(event)) > MAX_BYTES) throw new OneBotError('OneBot 消息过长');
@@ -217,7 +219,7 @@ export class OneBot {
         clearTimeout(timer);
         this.pending.delete(user_id);
         // An unquoted late reply only carries user_id. Retire that identity before a retry.
-        if (error && turn.sent) this.store.forgetOneBotUser(user_id);
+        if (ephemeral || (error && turn.sent)) this.store.forgetOneBotUser(user_id);
         wake?.();
       },
     };

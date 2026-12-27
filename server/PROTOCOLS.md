@@ -58,6 +58,14 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
 - 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。如果插件单独发送多条消息，过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
 - 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。
 
+### OneBot 私人工作区记忆（可选）
+
+单人使用的 ChatTPG 可在服务端设置 `CHATTPG_MEMORY_USER`（`tpg_` 后接 12–48 个小写字母或数字）。同一工作区所有持有客户端令牌的人共享记忆。使用独立 OneBot 适配器，避免其他平台的同名用户触发昵称映射。昵称不能用作身份认证。
+
+- 在 LivingMemory 中配置嵌入与总结模型，记忆范围选 `user`，身份别名填 `<上述昵称>=tpg_owner`，启用白名单并仅允许 `tpg_owner`。按需开启主动写入。查看、编辑和清理记忆使用 AstrBot 的 LivingMemory 管理页。
+- Android 请求携带 `enable_memory` 和 `reference_history`。前者为真时，服务端使用工作区昵称，保留每个对话原有的虚拟 ID。关闭或未传时使用普通昵称和另一组 ID，避免在关闭期间重放曾注入记忆的上下文。重新打开会恢复原上下文。后者为假时每条消息使用独立 ID。关闭开关不会清除已存数据。未配置工作区昵称时保持原行为。
+- 压缩代理在模型提供商与 AstrBot 之间运行。将 billion-context 绑定到 `127.0.0.1:8788`，设置 `ACP_SESSION_HEADER=x-astrbot-conversation-id`，主聊天模型的 API Base 在原完整地址前加 `http://127.0.0.1:8788/bili/`。让嵌入和总结模型直连。确认代理健康、不同会话日志的会话 ID 不同，并在切换模型时核对新提供商是否也经过代理。停用前先恢复原 API Base 和原生上下文限制。
+
 可在 WebUI 发送 `/sid` 核对身份。若连接在线却无回复，检查 AstrBot 的唤醒前缀、白名单和适配器配置。WebUI 测试消息不写入 ChatTPG 聊天记录，但可能保存在 AstrBot。协议参考 [反向 WebSocket](https://github.com/botuniverse/onebot-11/blob/master/communication/ws-reverse.md)、[私聊消息事件](https://github.com/botuniverse/onebot-11/blob/master/event/message.md) 和 [OneBot 公共 API](https://github.com/botuniverse/onebot-11/blob/master/api/public.md)。
 
 ## 通用适配器

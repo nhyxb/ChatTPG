@@ -28,19 +28,25 @@ async function read(req, limit, binary = false) {
   return data;
 }
 
-async function chat(store, req, res, getOneBot) {
+async function chat(store, req, res, getOneBot, memoryUser) {
   const input = await read(req, 8*MB);
   const {conversation_id, message_id, prompt, model = '', system_instruction = '', history = [], attachments = []} = input;
   requireValue([conversation_id,message_id,prompt,model,system_instruction].every(x => typeof x === 'string')
     && conversation_id && message_id && Array.isArray(history) && Array.isArray(attachments)
     && (prompt.trim() || attachments.length), '缺少消息参数');
   const config = store.config();
+  let workspace;
+  if (memoryUser && config.type === 'ONEBOT_V11') {
+    const {enable_memory = false, reference_history = true} = input;
+    requireValue(typeof enable_memory === 'boolean' && typeof reference_history === 'boolean', '记忆选项无效');
+    workspace = {nickname: enable_memory ? memoryUser : 'ChatTPG', memory: enable_memory, history: reference_history};
+  }
   const abort = new AbortController();
   res.once('close', () => abort.abort());
   res.writeHead(200, {'Content-Type':'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering':'no'});
   res.flushHeaders();
   try {
-    const stream = complete(config, {conversation_id,message_id,prompt,model,system_instruction,history,attachments}, abort.signal, getOneBot());
+    const stream = complete(config, {conversation_id,message_id,prompt,model,system_instruction,history,attachments,workspace}, abort.signal, getOneBot());
     let received = false;
     for await (const delta of stream) {
       if (abort.signal.aborted) return;
@@ -60,7 +66,8 @@ async function chat(store, req, res, getOneBot) {
   }
 }
 
-export function makeServer(store, {clientToken = '', adminToken = ''} = {}) {
+export function makeServer(store, {clientToken = '', adminToken = '', memoryUser = ''} = {}) {
+  requireValue(!memoryUser || /^tpg_[a-z0-9]{12,48}$/.test(memoryUser), '记忆工作区标识无效');
   requireValue((!clientToken && !adminToken) || (clientToken && adminToken && adminToken !== clientToken), '请同时配置不同的客户端令牌与管理令牌');
   let onebot;
   function updateUpstream() {
@@ -113,7 +120,7 @@ export function makeServer(store, {clientToken = '', adminToken = ''} = {}) {
         }
         if (method === 'PUT') return json(store.save(await read(req,64*MB)));
       }
-      if (method === 'POST' && path === '/api/chat') return await chat(store,req,res,() => onebot);
+      if (method === 'POST' && path === '/api/chat') return await chat(store,req,res,() => onebot,memoryUser);
       if (method === 'POST' && path === '/api/files') {
         const bytes = await read(req,64*MB,true);
         const id = createHash('sha256').update(bytes).digest('hex');
@@ -151,5 +158,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dir = process.env.CHATTPG_DATA || fileURLToPath(new URL('./data/',import.meta.url));
   mkdirSync(dir,{recursive:true,mode:0o700});
   const store = new Store(join(dir,'chattpg.sqlite'));
-  makeServer(store,{clientToken,adminToken}).listen(Number(port),host, () => console.log(`ChatTPG http://${host}:${port}`));
+  makeServer(store,{clientToken,adminToken,memoryUser:process.env.CHATTPG_MEMORY_USER}).listen(Number(port),host, () => console.log(`ChatTPG http://${host}:${port}`));
 }

@@ -21,7 +21,9 @@ data class CompletionRequest(
     val history: List<ChatMessage>,
     val attachments: List<Attachment> = emptyList(),
     val systemInstruction: String = "",
-    val config: TransportConfig = TransportConfig()
+    val config: TransportConfig = TransportConfig(),
+    val enableMemory: Boolean = true,
+    val referenceHistory: Boolean = true
 )
 
 sealed interface StreamEvent {

@@ -47,6 +47,8 @@ class ServerTransport : ChatTransport {
             put("prompt", request.prompt)
             put("model", request.model)
             put("system_instruction", request.systemInstruction)
+            put("enable_memory", request.enableMemory)
+            put("reference_history", request.referenceHistory)
             putJsonArray("history") {
                 request.history.takeLast(20).forEach { msg -> addJsonObject {
                     put("role", if (msg.role == MessageRole.USER) "user" else "assistant")

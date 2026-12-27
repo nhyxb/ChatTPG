@@ -79,8 +79,8 @@ export class Store {
     return this.publicConfig();
   }
   // Use virtual senders outside the normal QQ range. Never let an HTTP caller choose a sender ID.
-  oneBotUser(conversationId) {
-    const chat = hash(conversationId);
+  oneBotUser(conversationId, memoryOff = false) {
+    const chat = (memoryOff ? 'off:' : '') + hash(conversationId);
     const row = this.db.prepare('SELECT uid FROM onebot_sessions WHERE chat=?').get(chat);
     if (row) return row.uid;
     const uid = randomInt(100000000000000, 300000000000000);

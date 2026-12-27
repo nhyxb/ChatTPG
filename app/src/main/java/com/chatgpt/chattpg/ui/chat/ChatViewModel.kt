@@ -357,6 +357,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 model = BuiltInModels.firstOrNull { it.name == settings.selectedModel }?.id ?: settings.selectedModel,
                 prompt = userMsg.content,
                 history = if (settings.persona.referenceHistory) priorHistory else emptyList(),
+                enableMemory = settings.persona.enableMemory,
+                referenceHistory = settings.persona.referenceHistory,
                 attachments = userMsg.attachments,
                 systemInstruction = systemInstruction
             )

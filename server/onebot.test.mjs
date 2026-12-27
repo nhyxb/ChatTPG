@@ -14,7 +14,7 @@ const request = (id, prompt='你好 [CQ:at,qq=all] &') => ({
   model:'unused-model', system_instruction:'private-persona', attachments:[],
 });
 
-async function setup(t) {
+async function setup(t, memoryUser = '') {
   const store = new Store(':memory:');
   const ws = new WebSocketServer({host:'127.0.0.1', port:0, path:'/ws'});
   await once(ws,'listening');
@@ -31,7 +31,7 @@ async function setup(t) {
     assert.equal(lifecycle.self_id,17991);
     return {socket,read,send,headers:req.headers};
   }
-  const server = makeServer(store,{adminToken:'admin',clientToken:'client'});
+  const server = makeServer(store,{adminToken:'admin',clientToken:'client',memoryUser});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const api = (route,body,token='admin',signal) => fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
@@ -75,6 +75,27 @@ test('OneBot config is admin only, validates transport and rotates credentials o
   await disconnected;
   await api('config',{type:'MOCK'});
   assert.equal((await (await api('config')).json()).oneBotStatus,undefined);
+});
+
+test('OneBot memory alias shares preferences but keeps chats and opt-out histories separate', {timeout:7000}, async t=>{
+  const alias = 'tpg_123456789abc';
+  const {api,config,connect} = await setup(t,alias);
+  await api('config',config);
+  const {send,read} = await connect();
+  async function turn(id,enabled,history=true) {
+    const response = api('chat',{...request(id),enable_memory:enabled,reference_history:history},'client');
+    const event = await read();
+    assert.equal(event.sender.nickname,enabled ? alias : 'ChatTPG');
+    send('send_private_msg',{user_id:event.user_id,message:'ok'});
+    await read();
+    assert.match(await (await response).text(),/done/);
+    return event.user_id;
+  }
+  const a = await turn('a',true);
+  assert.notEqual(a,await turn('b',true));
+  assert.notEqual(a,await turn('a',false));
+  assert.equal(a,await turn('a',true));
+  assert.notEqual(await turn('a',true,false),await turn('a',true,false));
 });
 
 test('OneBot /api/chat preserves session identity and streams isolated private replies with echo', {timeout:7000}, async t=>{
