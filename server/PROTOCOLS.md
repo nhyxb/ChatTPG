@@ -55,7 +55,8 @@ ChatTPG 充当 OneBot 协议端，主动连接 AstrBot 的 aiocqhttp 适配器�
 - 模型、人格、历史和插件由 AstrBot 管理。只处理当前消息，不重放本地历史和系统提示。单独发送一张或多张图片时只转发图片段，保留用户提供的配文。含文档且无配文时自动请求概括附件。回复中的其他非文本段显示「[非文本消息]」。
 - 服务端仅从自己的 SQLite 读取 `blob:<sha256>`。PNG、JPEG 和 WebP 通过 `image` 段转交同机 AstrBot，使用独立的随机回环端口和随机路径，本轮结束、取消或超时后关闭。需要视觉模型，不能使用远程 OneBot 或相互隔离的网络命名空间。
 - UTF-8 文本、PDF、DOCX 和 XLSX 在独立子进程中读取。正文与文件名编码为 JSON 附在提问后，合计最多 48000 字符。文件内容属于不可信输入，启用具有写入权限的插件时请谨慎处理外部文档。单次最多 8 件，每件 16 MiB，合计 32 MiB。PDF 限 150 页，Office 解压所需 XML 限 12 MiB。表格读取单元格值，不计算公式。解析超时、无正文或超限时返回错误，不发送部分结果。
-- 桥接插件 1.2.0 在 AstrBot 4.30.5 的 ChatTPG 私聊事件上单独启用原生流式输出。保留全局非流式配置，关闭 `show_tool_use_status` 和 `show_tool_call_result`。私有 OneBot 动作 `chattpg_stream` 按 `user_id`、`message_id` 绑定正在等待的回合。收到 `start` 后暂停静默计时，`delta` 原样拼接，`end` 后恢复静默期和生图等待，`error` 中断本轮。每 15 秒发心跳，工具执行时间计入总超时。服务端继续按原消息编号暂存完整回复供断线补收。
+- 桥接插件 1.3.0 在 AstrBot 4.30.5 的 ChatTPG 私聊事件上单独启用原生流式输出。保留全局非流式配置，关闭 `show_tool_use_status` 和 `show_tool_call_result`。私有 OneBot 动作 `chattpg_stream` 按 `user_id`、`message_id` 绑定正在等待的回合。收到 `start` 后暂停静默计时，`delta` 原样拼接，`end` 后恢复静默期和生图等待，`error` 中断本轮。每 15 秒发心跳，工具执行时间计入总超时。服务端继续按原消息编号暂存完整回复供断线补收。
+- 插件在 `start` 携带 `watch:true`，服务端确认支持后每秒通过 `op:check` 检查本轮。检查不会延长超时。已结束或编号不匹配时返回 `accepted:false`，插件停止对应的 Agent。旧版未带 watch 的消息仍返回 1404。
 - 未装桥接插件时，建议开启 `buffer_intermediate_messages`，关闭全局 `streaming_response` 和平台分段回复，避免把“我查一下”当成完整回复。
 - 收到 `send_private_msg`、私聊 `send_msg` 或快速回复后立即返回文本增量，多段之间插入两个换行。OneBot 没有统一的回复结束事件，最后一段之后静默 `replyWaitMs` 毫秒视为完成。范围为 200 至 30000 毫秒，须小于总超时。如果插件单独发送多条消息，过晚且没有引用原消息的分段可能丢失，或在同一会话的下次请求中被接收。
 - 已发送的请求被取消、超时或意外中断后，下次请求会换用新的虚拟用户，避免迟到的回复串入重试。原先的 AstrBot 私聊上下文不会延续。

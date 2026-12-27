@@ -471,6 +471,46 @@ test('the bridge control message starts the wait before any text arrives', {time
   assert.ok(Date.now()-began < 900);
 });
 
+test('bridge sees cancellation and deadline while silent, without closing a retry', {timeout:5000}, async t=>{
+  const {config,api,connect} = await setup(t);
+  await api('config',config);
+  const {read,send} = await connect();
+  const check = async ({user_id,message_id},op='check') => {
+    send('chattpg_stream',{user_id,message_id,op,watch:true});
+    return (await read()).data;
+  };
+  const body = {...request('watch'),resumable:true};
+  const pending = api('chat',body,'client');
+  const old = await read();
+  assert.deepEqual(await check(old,'start'),{accepted:true,watch:true});
+  assert.deepEqual(await check(old),{accepted:true});
+  assert.deepEqual(await check({...old,message_id:-1}),{accepted:false});
+  assert.equal((await api('chat/cancel',body,'client')).status,204);
+  await (await pending).text();
+  const retry = api('chat',{...body,message_id:'new'},'client');
+  const fresh = await read();
+  assert.deepEqual(await check(old),{accepted:false});
+  assert.deepEqual(await check(old,'delta'),{accepted:false});
+  assert.deepEqual(await check(fresh),{accepted:true});
+  send('send_msg',{user_id:fresh.user_id,message:'retried'});
+  await read();
+  assert.match(await (await retry).text(),/retried/);
+});
+
+test('bridge detects a silent turn expiring before stream start', {timeout:3000}, async t=>{
+  const {config,store,connect} = await setup(t);
+  const bot = new OneBot(config,store);
+  t.after(()=>bot.close());
+  const {read,send} = await connect();
+  const expired = assert.rejects(Array.fromAsync(complete({...config,timeoutSeconds:0.2},request('late'),undefined,bot)),{name:'TimeoutError'});
+  const {user_id,message_id} = await read();
+  await expired;
+  for (const op of ['start','check']) {
+    send('chattpg_stream',{user_id,message_id,op,watch:true});
+    assert.deepEqual((await read()).data,{accepted:false});
+  }
+});
+
 test('native stream survives tool pauses, phone disconnect, and delayed images', {timeout:6000}, async t=>{
   const {api,config,connect} = await setup(t);
   await api('config',{...config,imageWaitMs:1200});

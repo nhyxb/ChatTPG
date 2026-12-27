@@ -260,8 +260,12 @@ export class OneBot {
     switch (action) {
       case 'chattpg_stream': {
         const turn = this.pending.get(Number(p.user_id));
-        if (!turn?.sent || Number(p.message_id) !== turn.event.message_id) return fail(1404);
-        return turn.stream(p.op,p.delta) ? respond({accepted:true}) : fail(1400);
+        if (!turn?.sent || Number(p.message_id) !== turn.event.message_id) {
+          return p.watch === true ? respond({accepted:false}) : fail(1404);
+        }
+        if (p.op === 'check') return respond({accepted:true});
+        if (!turn.stream(p.op,p.delta)) return fail(1400);
+        return respond(p.watch === true && p.op === 'start' ? {accepted:true,watch:true} : {accepted:true});
       }
       case 'chattpg_image': {
         const turn = this.pending.get(Number(p.user_id));
