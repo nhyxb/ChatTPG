@@ -28,7 +28,12 @@ async function read(req, limit, binary = false) {
   return data;
 }
 
-async function chat(store, req, res, getOneBot, memoryUser) {
+function turnKey(chat, message) {
+  requireValue([chat,message].every(id => typeof id === 'string' && id.length && id.length <= 256), '消息编号无效');
+  return JSON.stringify([chat,message]);
+}
+
+async function chat(store, req, res, getOneBot, memoryUser, turns) {
   const input = await read(req, 8*MB);
   const {conversation_id, message_id, prompt, model = '', system_instruction = '', history = [], attachments = []} = input;
   requireValue([conversation_id,message_id,prompt,model,system_instruction].every(x => typeof x === 'string')
@@ -42,11 +47,23 @@ async function chat(store, req, res, getOneBot, memoryUser) {
     workspace = {nickname: enable_memory ? memoryUser : 'ChatTPG', memory: enable_memory, history: reference_history};
   }
   const abort = new AbortController();
-  res.once('close', () => abort.abort());
-  res.writeHead(200, {'Content-Type':'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering':'no'});
-  res.flushHeaders();
+  const key = input.resumable === true && turnKey(conversation_id,message_id);
+  const result = {content:'', attachments:[]};
+  let bytes = 0;
+  if (key) {
+    requireValue(!turns.has(key) && !store.result(conversation_id,message_id), '该消息已提交', 409);
+    requireValue(turns.size < 64, '等待中的回复过多', 429);
+    turns.set(key,abort);
+  } else res.once('close', () => abort.abort());
+  const finish = error => {
+    if (key) store.saveResult(conversation_id,message_id,{...result,error});
+    if (!res.destroyed) res.end(JSON.stringify(error ? {error} : {done:true})+'\n');
+  };
   try {
-    const stream = complete(config, {conversation_id,message_id,prompt,model,system_instruction,history,attachments,workspace}, abort.signal, getOneBot());
+    res.writeHead(200, {'Content-Type':'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering':'no'});
+    res.flushHeaders();
+    const stream = complete(config, {conversation_id,message_id,prompt,model,system_instruction,history,attachments,workspace,
+      imageAccess: {prompt, history: input.reference_history !== false, memory: input.enable_memory === true}}, abort.signal, getOneBot());
     let received = false;
     // Text arrives as strings; OneBot also yields images, status hints and keepalive objects.
     for await (const item of stream) {
@@ -54,23 +71,35 @@ async function chat(store, req, res, getOneBot, memoryUser) {
       const event = typeof item === 'string' ? (item ? {delta: item} : null) : item;
       if (!event) continue;
       received = true;
-      if (!res.write(JSON.stringify(event)+'\n')) await once(res,'drain',{signal:abort.signal});
+      if (key) {
+        // A stalled phone must not block the upstream consumer.
+        if (event.delta) {
+          bytes += Buffer.byteLength(event.delta);
+          requireValue(bytes <= 8*MB, '回复过大');
+          result.content += event.delta;
+        }
+        if (event.attachment) result.attachments.push(event.attachment);
+        if (!res.destroyed) res.write(JSON.stringify(event)+'\n');
+      } else if (!res.write(JSON.stringify(event)+'\n')) await once(res,'drain',{signal:abort.signal});
     }
-    res.end(JSON.stringify(received ? {done:true} : {error:'上游未返回文本'})+'\n');
+    finish(received ? undefined : '上游未返回文本');
   } catch (err) {
     if (!abort.signal.aborted) {
       const status = err.message?.match(/HTTP [1-5]\d\d/)?.[0];
       const error = err instanceof OneBotError ? err.message
         : config.type === 'ONEBOT_V11' && err.name === 'TimeoutError' ? '等待 OneBot 回复超时，请检查 AstrBot 唤醒前缀与白名单'
         : status ? `上游返回 ${status}` : '上游连接中断、超时或响应无效，请检查服务端接入设置';
-      res.end(JSON.stringify({error})+'\n');
-    }
+      finish(error);
+    } else if (!res.destroyed) res.end();
+  } finally {
+    if (key) turns.delete(key);
   }
 }
 
 export function makeServer(store, {clientToken = '', adminToken = '', memoryUser = ''} = {}) {
   requireValue(!memoryUser || /^tpg_[a-z0-9]{12,48}$/.test(memoryUser), '记忆工作区标识无效');
   requireValue((!clientToken && !adminToken) || (clientToken && adminToken && adminToken !== clientToken), '请同时配置不同的客户端令牌与管理令牌');
+  const turns = new Map();
   let onebot;
   function updateUpstream() {
     const config = store.config();
@@ -122,7 +151,20 @@ export function makeServer(store, {clientToken = '', adminToken = '', memoryUser
         }
         if (method === 'PUT') return json(store.save(await read(req,64*MB)));
       }
-      if (method === 'POST' && path === '/api/chat') return await chat(store,req,res,() => onebot,memoryUser);
+      if (method === 'POST' && path === '/api/chat') return await chat(store,req,res,() => onebot,memoryUser,turns);
+      if (method === 'GET' && path === '/api/chat/result') {
+        const c = searchParams.get('conversation_id'), m = searchParams.get('message_id');
+        if (turns.has(turnKey(c,m))) return json({pending:true},202);
+        const result = store.result(c,m);
+        requireValue(result,'没有可恢复的回复',404);
+        return json(result);
+      }
+      if (method === 'POST' && path === '/api/chat/cancel') {
+        const {conversation_id:c,message_id:m} = await read(req,MB);
+        turns.get(turnKey(c,m))?.abort();
+        store.discardResult(c,m);
+        return res.writeHead(204).end();
+      }
       if (method === 'POST' && path === '/api/files') {
         const bytes = await read(req,64*MB,true);
         const id = createHash('sha256').update(bytes).digest('hex');
@@ -150,7 +192,10 @@ export function makeServer(store, {clientToken = '', adminToken = '', memoryUser
     }
   });
   server.on('listening', updateUpstream);
-  server.on('close', () => onebot?.close());
+  server.on('close', () => {
+    for (const turn of turns.values()) turn.abort();
+    onebot?.close();
+  });
   return server;
 }
 

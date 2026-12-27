@@ -61,8 +61,9 @@ class ConversationStore(private val context: Context) {
             if (file.exists()) {
                 val loaded = json.decodeFromString(ListSerializer(Conversation.serializer()), file.readText(Charsets.UTF_8))
                 // Most launches have a clean cache. Only rewrite if an interrupted reply needs repair.
-                fun ChatMessage.isPending() = status == MessageStatus.THINKING ||
-                    status == MessageStatus.STREAMING || status == MessageStatus.SENDING
+                // Keep assistant IDs and partial text until the server confirms the outcome.
+                fun ChatMessage.isPending() = status == MessageStatus.SENDING ||
+                    role != MessageRole.ASSISTANT && (status == MessageStatus.THINKING || status == MessageStatus.STREAMING)
                 var changed = false
                 val sanitized = loaded.map { conv ->
                     if (conv.messages.none { it.isPending() }) return@map conv

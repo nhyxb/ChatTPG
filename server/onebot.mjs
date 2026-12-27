@@ -1,3 +1,4 @@
+import { imageAction } from './image-refs.mjs';
 import { prepareTurn, AttachmentError } from './attachments.mjs';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
@@ -257,6 +258,11 @@ export class OneBot {
     const p = params ?? {};
     if (p.self_id != null && Number(p.self_id) !== this.selfId) return fail(1400);
     switch (action) {
+      case 'chattpg_image': {
+        const turn = this.pending.get(Number(p.user_id));
+        if (!turn?.sent || Number(p.message_id) !== turn.event.message_id || !turn.refs) return fail(1404);
+        return respond(imageAction(this.store, turn.refs, p));
+      }
       case 'get_login_info': return respond({ user_id: this.selfId, nickname: 'ChatTPG' });
       case 'get_status': return respond(status());
       case 'get_version_info': return respond({ app_name: 'ChatTPG', app_version: '1.1.0', protocol_version: 'v11' });
@@ -313,7 +319,7 @@ export class OneBot {
     } finally { turn?.close?.(); }
   }
 
-  async *sendTurn({ conversation_id, prompt, workspace }, parts, signal) {
+  async *sendTurn({ conversation_id, prompt, workspace, attachments, imageAccess }, parts, signal) {
     if (!conversation_id) throw new OneBotError('OneBot 私聊需要会话 ID');
     if (!prompt?.trim() && !parts.length) throw new OneBotError('OneBot 私聊需要文字或附件');
     if (this.pending.size >= 64) throw new OneBotError('OneBot 正在处理的请求过多，请稍后重试');
@@ -337,6 +343,8 @@ export class OneBot {
     const announce = () => { if (!announced) { announced = true; queue.push({status: 'image'}); wake?.(); } };
     const turn = {
       event, sent: false,
+      refs: imageAccess && ['localhost','127.0.0.1','[::1]'].includes(new URL(this.config.endpoint).hostname)
+        ? {conversation_id, attachments, ...imageAccess} : null,
       deliver: items => {
         if (ended) return false;
         const out = [];

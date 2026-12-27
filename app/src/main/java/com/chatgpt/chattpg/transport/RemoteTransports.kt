@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,10 +45,11 @@ internal object ServerApi {
 /** All upstream selection and credentials stay on the server. */
 class ServerTransport(private val fetchBlob: (suspend (String) -> File?)? = null) : ChatTransport {
     override val type = TransportType.SERVER
-    private val client = ServerApi.http.newBuilder().readTimeout(320, TimeUnit.SECONDS).build()
+    private val client = ServerApi.http.newBuilder().retryOnConnectionFailure(false).readTimeout(320, TimeUnit.SECONDS).build()
 
     override fun streamCompletion(request: CompletionRequest): Flow<StreamEvent> = callbackFlow {
         val body = buildJsonObject {
+            put("resumable", true)
             put("conversation_id", request.conversationId)
             put("message_id", request.messageId)
             put("prompt", request.prompt)
@@ -75,13 +77,22 @@ class ServerTransport(private val fetchBlob: (suspend (String) -> File?)? = null
         launch {
             try {
                 call.execute().use { response ->
+                    if (!response.isSuccessful && response.code != 409) {
+                        trySendBlocking(StreamEvent.Failed("HTTP ${response.code}"))
+                        close()
+                        return@use
+                    }
                     with(ServerApi) { response.requireSuccess() }
                     val source = response.body?.source() ?: throw IOException("服务端没有返回内容")
                     while (true) {
                         ensureActive()
                         val line = source.readUtf8Line() ?: throw IOException("服务端回复中断")
                         val event = Json.parseToJsonElement(line).jsonObject
-                        event["error"]?.let { throw IOException(it.jsonPrimitive.content) }
+                        event["error"]?.let {
+                            trySendBlocking(StreamEvent.Failed(it.jsonPrimitive.content))
+                            close()
+                            return@use
+                        }
                         if (event["done"]?.jsonPrimitive?.booleanOrNull == true) break
                         // Keepalive lines carry none of these fields.
                         val produced = when {
@@ -102,6 +113,37 @@ class ServerTransport(private val fetchBlob: (suspend (String) -> File?)? = null
         }
         awaitClose { call.cancel() }
     }.flowOn(Dispatchers.IO)
+
+    override suspend fun lookup(conversationId: String, messageId: String): ReplyLookup = withContext(Dispatchers.IO) {
+        val builder = ServerApi.request("chat/result")
+        val url = builder.build().url.newBuilder()
+            .addQueryParameter("conversation_id", conversationId)
+            .addQueryParameter("message_id", messageId).build()
+        ServerApi.http.newCall(builder.url(url).build()).execute().use { response ->
+            when (response.code) {
+                202 -> return@withContext ReplyLookup.Pending
+                404 -> return@withContext ReplyLookup.Missing
+                401, 403 -> return@withContext ReplyLookup.Ready("", emptyList(), "HTTP ${response.code}")
+            }
+            with(ServerApi) { response.requireSuccess() }
+            val data = Json.parseToJsonElement(response.body!!.string()).jsonObject
+            val files = data.getValue("attachments").jsonArray.map { item ->
+                val a = produce(item.jsonObject) ?: throw IOException("附件无效")
+                if (a.uri.startsWith("blob:") && fetchBlob != null) throw IOException("附件下载失败")
+                a
+            }
+            ReplyLookup.Ready(data.getValue("content").jsonPrimitive.content, files, data["error"]?.jsonPrimitive?.contentOrNull)
+        }
+    }
+
+    override suspend fun cancel(conversationId: String, messageId: String) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("conversation_id", conversationId)
+            put("message_id", messageId)
+        }
+        val request = ServerApi.request("chat/cancel").post(body.toString().toRequestBody(ServerApi.json)).build()
+        ServerApi.http.newCall(request).execute().use { with(ServerApi) { it.requireSuccess() } }
+    }
 
     /** A produced image is cached locally; when that fails the sync layer fetches it later. */
     private suspend fun produce(a: JsonObject): Attachment? {

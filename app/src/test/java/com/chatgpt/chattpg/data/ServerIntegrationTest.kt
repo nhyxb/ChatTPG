@@ -5,6 +5,9 @@ import com.chatgpt.chattpg.data.model.*
 import com.chatgpt.chattpg.transport.CompletionRequest
 import com.chatgpt.chattpg.transport.ServerTransport
 import com.chatgpt.chattpg.transport.StreamEvent
+import com.chatgpt.chattpg.transport.ReplyLookup
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -21,6 +24,12 @@ class ServerIntegrationTest {
     // Opt in with the isolated server/fixture.mjs build values only.
     @Test fun twoIndependentCachesAndLiveChat() = runBlocking {
         assumeTrue(BuildConfig.SERVER_URL == "http://127.0.0.1:18787" && BuildConfig.CLIENT_TOKEN == "fixture-phone")
+        ServerTransport().streamCompletion(CompletionRequest("lost","reply","test","你好", emptyList())).first()
+        delay(300)
+        val recovered = ServerTransport().lookup("lost","reply") as ReplyLookup.Ready
+        assertTrue(recovered.content.contains("未连接真实上游"))
+        ServerTransport().cancel("lost","reply")
+        assertEquals(ReplyLookup.Missing, ServerTransport().lookup("lost","reply"))
         val dir = files.newFolder("phone1")
         val local = File(dir,"attachments").apply { mkdirs() }.resolve("hello world.txt")
         local.writeText("附件测试 🌱")

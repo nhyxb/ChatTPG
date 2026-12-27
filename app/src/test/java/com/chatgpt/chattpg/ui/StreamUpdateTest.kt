@@ -8,6 +8,9 @@ import com.chatgpt.chattpg.ui.chat.editMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import com.chatgpt.chattpg.data.model.MessageStatus
+import com.chatgpt.chattpg.transport.ReplyLookup
+import com.chatgpt.chattpg.ui.chat.recovered
 
 class StreamUpdateTest {
     private val prompt = ChatMessage("p", MessageRole.USER, "问题")
@@ -15,6 +18,16 @@ class StreamUpdateTest {
     private val chat = Conversation("c", "当前", listOf(prompt, reply), updatedAt = 9L)
     private val other = Conversation("o", "其他")
     private val state = ChatUiState(conversations = listOf(other, chat))
+
+    @Test fun recoveryReplacesPartialTextAndCannotOverrideTerminalMessages() {
+        val ready = ReplyLookup.Ready("回复", emptyList(), null)
+        val partial = reply.copy(status = MessageStatus.STREAMING)
+        val done = partial.recovered(ready)
+        assertEquals(reply.copy(content = "回复"), done)
+        assertSame(done, done.recovered(ready))
+        val stopped = partial.copy(status = MessageStatus.STOPPED)
+        assertSame(stopped, stopped.recovered(ready))
+    }
 
     @Test fun usesMessageIdAfterSyncAndKeepsEarlierSnapshotsUnchanged() {
         for (hint in listOf(1, 0, 10)) {

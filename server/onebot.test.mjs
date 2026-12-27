@@ -38,7 +38,7 @@ async function setup(t, memoryUser = '') {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const api = (route,body,token='admin',signal) => fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
-    method:body ? route === 'chat' ? 'POST' : 'PUT' : 'GET',
+    method:body ? ['chat','chat/cancel'].includes(route) ? 'POST' : 'PUT' : 'GET',
     headers:{'X-ChatTPG':'1',Authorization:'Bearer '+token},body:JSON.stringify(body),signal
   });
   const chat = async (id,signal) => {
@@ -148,6 +148,103 @@ test('OneBot /api/chat preserves session identity and streams isolated private r
   assert.equal((await read()).status,'ok');
   assert.deepEqual(await next,[{delta:'第三条'},{done:true}]);
   assert.equal((await (await api('state')).json()).revision,0);
+});
+
+test('disconnect before first reply preserves text and image until sync, explicit stop discards', {timeout:6000}, async t=>{
+  const {api,config,connect,store} = await setup(t);
+  await api('config',config);
+  const {send,read} = await connect();
+  const turn = {...request('phone'),resumable:true};
+  const result = 'chat/result?conversation_id=phone&message_id=message-phone';
+  const controller = new AbortController();
+  const response = await api('chat',turn,'client',controller.signal);
+  const {user_id} = await read();
+  controller.abort();
+  await response.text().catch(()=>{});
+  await delay(60);
+  assert.equal((await api(result,undefined,'client')).status,202);
+  assert.equal((await api('chat',turn,'client')).status,409);
+  send('send_private_msg',{user_id,message:'第一段'});
+  assert.equal((await read()).status,'ok');
+  send('send_private_msg',{user_id,message:'第二段[CQ:image,file=base64://'+png.toString('base64')+']'});
+  assert.equal((await read()).status,'ok');
+  await delay(350);
+  assert.equal((await api(result,undefined,'bad')).status,401);
+  assert.equal((await api(result.replace('id=phone','id=other'))).status,404);
+  const reply = await (await api(result,undefined,'client')).json();
+  assert.equal(reply.content,'第一段\n\n第二段');
+  assert.equal(reply.attachments[0].uri,'blob:'+pngSha);
+  assert.deepEqual(await (await api(result)).json(),reply);
+  assert.equal((await api('chat',turn,'client')).status,409);
+  assert.equal(store.revision(),0);
+  const message = {...reply,id:turn.message_id,role:'ASSISTANT',createdAt:2,status:'DONE'};
+  const chat = {id:'phone',title:'test',archived:false,pinned:false,updatedAt:2,messages:[message]};
+  store.save({...store.read(),conversations:[chat]});
+  assert.equal((await api(result)).status,404);
+  const next = {...request('stopped'),resumable:true};
+  const stream = await api('chat',next,'client');
+  const event = await read();
+  assert.equal((await api('chat/cancel',next,'client')).status,204);
+  await stream.text();
+  send('send_private_msg',{user_id:event.user_id,message:'late'});
+  assert.equal((await read()).retcode,1404);
+  assert.equal((await api('chat/result?conversation_id=stopped&message_id=message-stopped')).status,404);
+});
+
+test('image references bind to a live turn, survive deletion by alias and respect switches', {timeout:8000}, async t=>{
+  const {api,config,connect,store} = await setup(t);
+  await api('config',config);
+  const {send,read} = await connect();
+  const large = Buffer.concat([png,Buffer.alloc(400000)]);
+  const id = createHash('sha256').update(large).digest('hex');
+  store.putBlob(id,large);
+  store.putBlob(pngSha,png);
+  const attachment = {id:'file1',kind:'IMAGE',name:'input.png',mimeType:'image/png',sizeBytes:large.length,uri:'blob:'+id,caption:''};
+  const message = {id:'old',role:'USER',createdAt:1,status:'DONE',content:'立绘',attachments:[attachment]};
+  const chat = {id:'a',title:'a',archived:false,pinned:false,updatedAt:1,messages:[message]};
+  store.save({...store.read(),conversations:[chat]});
+  async function start(id, opts={}) {
+    const stream = api('chat',{...request(id,'保存参考图 龙龙'),enable_memory:true,...opts},'client');
+    const {user_id,message_id} = await read();
+    return {
+      call:async(op,params={})=>{
+        send('chattpg_image',{user_id,message_id,op,...params});
+        return await read();
+      },
+      end:async()=>{
+        send('send_private_msg',{user_id,message:'ok'});
+        await read();
+        await (await stream).text();
+      }
+    };
+  }
+  const a = await start('a',{attachments:[{uri:'blob:'+pngSha,name:'current.png'}]});
+  assert.equal((await a.call('list',{message_id:-1})).retcode,1404);
+  const list = (await a.call('list')).data.images;
+  assert.deepEqual(list.map(i=>i.role),['CURRENT','USER']);
+  assert.equal(list[1].text,'立绘');
+  const ref = list[1].id;
+  const get = async offset=>Buffer.from((await a.call('get',{ref,offset})).data.data,'base64');
+  const first = await get(0);
+  assert.deepEqual(Buffer.concat([first,await get(first.length)]),large);
+  assert.equal((await a.call('save',{ref,name:'龙龙'})).data.saved,'@龙龙');
+  assert.ok((await a.call('forget',{name:'龙龙'})).data.error);
+  assert.ok((await a.call('save',{ref:list[0].id,name:'龙龙'})).data.error);
+  await a.end();
+  assert.equal((await a.call('list')).retcode,1404);
+  const off = await start('a',{enable_memory:false,reference_history:false});
+  assert.equal((await off.call('list')).data.total,0);
+  assert.ok((await off.call('get',{ref:'@龙龙'})).data.error);
+  await off.end();
+  store.save({...store.read(),conversations:[]});
+  assert.ok(store.hasBlob(id));
+  const b = await start('b',{prompt:'删除参考图 龙龙'});
+  assert.ok((await b.call('get',{ref})).data.error);
+  assert.equal((await b.call('get',{ref:'@龙龙'})).data.digest,id);
+  assert.equal((await b.call('forget',{name:'龙龙'})).data.removed,'龙龙');
+  await b.end();
+  store.save(store.read());
+  assert.equal(store.hasBlob(id),false);
 });
 
 test('the bridge can stop and resume with the same stored sender and changed timings', {timeout:7000}, async t=>{

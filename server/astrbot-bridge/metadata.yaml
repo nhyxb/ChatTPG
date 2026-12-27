@@ -1,8 +1,8 @@
 name: astrbot_plugin_chattpg_bridge
 display_name: ChatTPG 生图桥接
 author: nhyxb
-version: 1.0.0
-desc: 配合 astrbot_plugin_image_generation 使用：生图任务提交后立即通知 ChatTPG 服务端等待图片回传。
+version: 1.1.0
+desc: 支持会话图片检索、跨会话参考图、指定原图生图和生图等待通知。
 repo: https://github.com/nhyxb/ChatTPG
 category: media
 astrbot_version: ">=4.30.4"

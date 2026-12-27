@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * UI 与 ViewModel 只依赖 [ChatTransport] 接口和 [StreamEvent] 事件流，不感知底层使用
  * 模拟数据、WebSocket、Webhook、HTTP 长轮询还是 AstrBot API。取消 Flow 收集（或取消协程）
- * 即等价于停止本次流式生成。
+ * 只停止本地接收，主动停止还需调用 cancel。
  */
 data class CompletionRequest(
     val conversationId: String,
@@ -43,7 +43,14 @@ data class TransportStatus(
     val detail: String
 )
 
+sealed interface ReplyLookup {
+    data object Pending : ReplyLookup
+    data object Missing : ReplyLookup
+    data class Ready(val content: String, val attachments: List<Attachment>, val error: String?) : ReplyLookup
+}
+
 interface ChatTransport {
+    suspend fun lookup(conversationId: String, messageId: String): ReplyLookup = ReplyLookup.Missing
     val type: TransportType
     fun streamCompletion(request: CompletionRequest): Flow<StreamEvent>
     suspend fun cancel(conversationId: String, messageId: String) = Unit

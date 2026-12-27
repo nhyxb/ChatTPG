@@ -41,7 +41,24 @@ export class Store {
       INSERT OR IGNORE INTO workspace VALUES(1, 0, '{"conversations":[],"settings":null,"usage":{}}');
       CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS onebot_sessions(chat TEXT PRIMARY KEY, uid INTEGER UNIQUE);
+      CREATE TABLE IF NOT EXISTS chat_results(chat TEXT, message TEXT, result TEXT, expires INTEGER,
+        PRIMARY KEY(chat, message));
+      CREATE TABLE IF NOT EXISTS image_refs(name TEXT PRIMARY KEY, blob TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, content BLOB, uploaded INTEGER);`);
+  }
+  // Results can arrive before the phone's first sync. Never recreate deleted chats.
+  saveResult(chat, message, result) {
+    this.db.prepare('DELETE FROM chat_results WHERE expires <= ?').run(Date.now());
+    this.db.prepare('INSERT OR REPLACE INTO chat_results VALUES(?,?,?,?)')
+      .run(chat, message, JSON.stringify(result), Date.now() + 86400000);
+  }
+  result(chat, message) {
+    const row = this.db.prepare('SELECT result FROM chat_results WHERE chat=? AND message=? AND expires > ?')
+      .get(chat, message, Date.now());
+    return row && JSON.parse(row.result);
+  }
+  discardResult(chat, message) {
+    this.db.prepare('DELETE FROM chat_results WHERE chat=? AND message=?').run(chat, message);
   }
   config() {
     const row = this.db.prepare('SELECT data FROM config WHERE id=1').get();
@@ -123,8 +140,12 @@ export class Store {
     try {
       const result = this.db.prepare('UPDATE workspace SET revision=revision+1, state=? WHERE id=1 AND revision=?').run(state,revision);
       requireValue(result.changes === 1, '数据已更新，请刷新后重试', 409);
+      for (const {chat,message} of this.db.prepare('SELECT chat,message FROM chat_results').all()) {
+        const c = conversations.find(c => c.id === chat);
+        if (c?.messages.some(m => m.id === message && m.role === 'ASSISTANT')) this.discardResult(chat,message);
+      }
       // Keep uncommitted uploads for one day. Remove formerly referenced files on deletion.
-      this.db.prepare(`DELETE FROM blobs WHERE uploaded < ? AND id NOT IN (SELECT value FROM json_each(?))`)
+      this.db.prepare(`DELETE FROM blobs WHERE uploaded < ? AND id NOT IN (SELECT blob FROM image_refs) AND id NOT IN (SELECT value FROM json_each(?))`)
         .run(Date.now() - 86400000, JSON.stringify([...refs]));
       this.db.prepare('UPDATE blobs SET uploaded=0 WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...refs]));
       this.db.exec('COMMIT');
@@ -142,6 +163,19 @@ export class Store {
     conversations[index] = {...chat, messages: [...chat.messages, message], updatedAt: message.createdAt};
     this.save({...state, conversations});
     return true;
+  }
+  imageRefs() {
+    return this.db.prepare('SELECT name,blob FROM image_refs ORDER BY name').all();
+  }
+  saveImageRef(name, blob) {
+    this.db.prepare('INSERT OR IGNORE INTO image_refs VALUES(?,?)').run(name,blob);
+  }
+  forgetImageRef(name) {
+    return this.db.prepare('DELETE FROM image_refs WHERE name=?').run(name).changes;
+  }
+  imageChunk(id, offset, length) {
+    return this.db.prepare('SELECT substr(content,?,?) AS bytes FROM blobs WHERE id=?')
+      .get(offset + 1,length,id)?.bytes;
   }
   hasBlob(id) { return Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE id=?').get(id)); }
   blobSize(id) { return this.db.prepare('SELECT length(content) AS size FROM blobs WHERE id=?').get(id)?.size; }

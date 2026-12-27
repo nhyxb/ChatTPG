@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.chatgpt.chattpg.data.model.Attachment
 import com.chatgpt.chattpg.data.model.AttachmentKind
 import com.chatgpt.chattpg.data.model.ChatMessage
@@ -83,6 +84,10 @@ sealed interface AppRoute {
 fun AppRoot() {
     val context = LocalContext.current
     val vm: ChatViewModel = viewModel()
+    LifecycleResumeEffect(vm) {
+        vm.onForeground()
+        onPauseOrDispose { }
+    }
     val state by vm.uiState.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }

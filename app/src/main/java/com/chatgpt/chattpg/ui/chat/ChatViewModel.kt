@@ -22,6 +22,8 @@ import com.chatgpt.chattpg.data.SyncState
 import com.chatgpt.chattpg.data.mergeState
 import com.chatgpt.chattpg.transport.CompletionRequest
 import com.chatgpt.chattpg.transport.StreamEvent
+import com.chatgpt.chattpg.transport.ReplyLookup
+import kotlinx.coroutines.CoroutineStart
 import com.chatgpt.chattpg.transport.ChatTransport
 import com.chatgpt.chattpg.transport.MockChatTransport
 import com.chatgpt.chattpg.transport.ServerTransport
@@ -101,6 +103,15 @@ internal inline fun ChatUiState.editMessage(
     return copy(conversations = result)
 }
 
+internal val ChatMessage.awaitingReply: Boolean
+    get() = role == MessageRole.ASSISTANT && (status == MessageStatus.THINKING || status == MessageStatus.STREAMING)
+
+internal fun ChatMessage.recovered(result: ReplyLookup.Ready): ChatMessage =
+    if (!awaitingReply) this else copy(
+        content = result.content, attachments = result.attachments, errorMessage = result.error,
+        status = if (result.error == null) MessageStatus.DONE else MessageStatus.ERROR
+    )
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(application)
     private val conversationStore = ConversationStore(application)
@@ -117,6 +128,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** key = "${conversationId}:${messageId}" */
     private val streamJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private val recoveryRequests = Channel<Unit>(Channel.CONFLATED)
+
+    fun onForeground() {
+        if (!_uiState.value.isReady) return
+        syncRequests.trySend(Unit)
+        recoveryRequests.trySend(Unit)
+    }
+
+    // A socket can still look live after Android resumes. Check the same IDs even
+    // then, and replace partial content atomically if the server finished first.
+    private suspend fun recoverReplies() {
+        for (chat in _uiState.value.conversations) {
+            for (message in chat.messages.filter { it.awaitingReply }) {
+                val key = "${chat.id}:${message.id}"
+                val live = streamJobs[key]
+                val result = try {
+                    server.lookup(chat.id, message.id)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { continue }
+                val current = _uiState.value.conversations.find { it.id == chat.id }
+                    ?.messages?.find { it.id == message.id }
+                if (current?.awaitingReply != true) continue
+                val ready = when (result) {
+                    ReplyLookup.Pending -> continue
+                    ReplyLookup.Missing -> {
+                        if (live != null) continue
+                        ReplyLookup.Ready(message.content, message.attachments, "回复中断，服务端没有可恢复的结果，请重试")
+                    }
+                    is ReplyLookup.Ready -> result
+                }
+                _uiState.update { state ->
+                    state.editMessage(chat.id, message.id, updatedAt = System.currentTimeMillis()) { it.recovered(ready) }
+                }
+                live?.cancel()
+                clearPendingImage(message.id)
+                persistNow()
+            }
+        }
+    }
 
     private val uploadJobs = mutableMapOf<String, Job>()
 
@@ -156,7 +207,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _snackbarEvents.send("本机会话文件无法读取，已暂停同步以保护历史记录")
                 return@launch
             }
-            _uiState.update { it.copy(conversations = list, isReady = true) }
+            val interrupted = list.filter { c -> c.messages.any { it.awaitingReply } }.maxByOrNull { it.updatedAt }
+            _uiState.update { it.copy(conversations = list, isReady = true, activeConversationId = interrupted?.id) }
+            launch {
+                while (isActive) {
+                    recoveryRequests.receive()
+                    while (_uiState.value.conversations.any { c -> c.messages.any { it.awaitingReply } }) {
+                        recoverReplies()
+                        withTimeoutOrNull(3000L) { recoveryRequests.receive() }
+                    }
+                }
+            }
+            if (interrupted != null) recoveryRequests.trySend(Unit)
             while (isActive) {
                 val status = try {
                     synchronize()
@@ -300,7 +362,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         settingsStore.incrementUsage()
         _uiState.update { it.copy(usageCountToday = totalUsage()) }
-        persistAsync()
         launchAssistantStream(convId, assistantMsgId)
     }
 
@@ -310,6 +371,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ?.lastOrNull { it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING } ?: return
         val key = "$convId:${activeMsg.id}"
         streamJobs.remove(key)?.cancel()
+        cancelRemote(convId, activeMsg.id)
         _uiState.update { state ->
             state.copy(
                 pendingImages = state.pendingImages - activeMsg.id,
@@ -320,7 +382,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 if (msg.content.isBlank() && msg.attachments.isEmpty()) msg.copy(status = MessageStatus.STOPPED, content = "*已停止生成*")
                                 else msg.copy(status = MessageStatus.STOPPED)
                             } else msg
-                        }.filter { !(it.id == activeMsg.id && it.content.isEmpty()) }
+                        }
                     )
                 }
             )
@@ -330,11 +392,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val cancelling = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private fun cancelRemote(convId: String, messageId: String) {
+        val job = viewModelScope.launch {
+            try { server.cancel(convId, messageId) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Local stop remains final even while offline. */ }
+        }
+        cancelling[convId] = job
+        job.invokeOnCompletion { cancelling.remove(convId, job) }
+    }
+
     private fun launchAssistantStream(convId: String, assistantMsgId: String, mock: Boolean = false) {
         val jobKey = "$convId:$assistantMsgId"
         streamJobs.remove(jobKey)?.cancel()
 
-        val job = viewModelScope.launch(Dispatchers.Default) {
+        val job = viewModelScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
             val conv = _uiState.value.conversations.firstOrNull { it.id == convId }
             val assistantIndex = conv?.messages?.indexOfFirst { it.id == assistantMsgId } ?: -1
             if (conv == null || assistantIndex <= 0) return@launch
@@ -384,19 +458,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val snapshotAtt = producedAttachments.toList()
                 _uiState.update { state ->
                     state.editMessage(convId, assistantMsgId, indexHint = assistantIndex) {
-                        it.copy(content = snapshotText, reasoning = snapshotReason, attachments = snapshotAtt)
+                        if (!it.awaitingReply) it else it.copy(content = snapshotText, reasoning = snapshotReason, attachments = snapshotAtt)
                     }
                 }
             }
 
+            fun updateReply(transform: (ChatMessage) -> ChatMessage) {
+                updateMessage(convId, assistantMsgId) { if (it.awaitingReply) transform(it) else it }
+            }
+
+            var submitted = false
             try {
+                // Persist the request ID before the server can accept the turn.
+                persistNow()
+                cancelling[convId]?.join()
                 val transport = if (mock) MockChatTransport() else server
                 val payload = if (mock) request else request.copy(attachments = sync.prepare(request.attachments))
+                submitted = !mock
                 transport.streamCompletion(payload).collect { event ->
                     when (event) {
                         is StreamEvent.Thinking -> {
                             waitingForText = true
-                            updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.THINKING) }
+                            updateReply { it.copy(status = MessageStatus.THINKING) }
                         }
                         is StreamEvent.ReasoningDelta -> {
                             if (settings.showReasoning) {
@@ -409,7 +492,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             if (waitingForText) {
                                 waitingForText = false
                                 flush(force = true)
-                                updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.STREAMING) }
+                                updateReply { it.copy(status = MessageStatus.STREAMING) }
                             }
                             textBuilder.append(event.delta)
                             dirty = true
@@ -418,7 +501,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         is StreamEvent.Pending -> {
                             if (waitingForText) {
                                 waitingForText = false
-                                updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.STREAMING) }
+                                updateReply { it.copy(status = MessageStatus.STREAMING) }
                             }
                             _uiState.update { state ->
                                 if (assistantMsgId in state.pendingImages) state
@@ -433,11 +516,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         is StreamEvent.Completed -> {
                             flush(force = true)
-                            updateMessage(convId, assistantMsgId) { it.copy(status = MessageStatus.DONE) }
+                            updateReply { it.copy(status = MessageStatus.DONE) }
                         }
                         is StreamEvent.Failed -> {
                             flush(force = true)
-                            updateMessage(convId, assistantMsgId) {
+                            updateReply {
                                 it.copy(
                                     status = MessageStatus.ERROR,
                                     errorMessage = event.message,
@@ -449,7 +532,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 flush(force = true)
                 // 流结束后兜底：若没有任何事件到达（例如空流）；只带图片的回复不补占位文字
-                updateMessage(convId, assistantMsgId) {
+                updateReply {
                     if (it.status == MessageStatus.THINKING || it.status == MessageStatus.STREAMING) {
                         if (it.content.isBlank() && it.attachments.isEmpty() && it.status != MessageStatus.ERROR) it.copy(status = MessageStatus.DONE, content = it.content.ifBlank { "（本次回复为空）" })
                         else it.copy(status = MessageStatus.DONE)
@@ -462,16 +545,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 throw ce
             } catch (e: Exception) {
                 flush(force = true)
-                updateMessage(convId, assistantMsgId) {
+                if (submitted) {
+                    streamJobs.remove(jobKey)
+                    recoveryRequests.trySend(Unit)
+                    return@launch
+                }
+                updateReply {
                     it.copy(status = MessageStatus.ERROR, errorMessage = e.message ?: "网络请求失败")
                 }
                 clearPendingImage(convId, assistantMsgId)
                 persistNow()
-            } finally {
-                streamJobs.remove(jobKey)
             }
         }
         streamJobs[jobKey] = job
+        job.invokeOnCompletion { streamJobs.remove(jobKey, job) }
+        job.start()
     }
 
     private fun clearPendingImage(vararg messageIds: String) {
@@ -520,7 +608,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         launchAssistantStream(conv.id, assistantMsg.id, mock)
-        persistAsync()
     }
 
     fun editAndResend(userMessageId: String, newText: String) {
@@ -546,11 +633,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         launchAssistantStream(conv.id, assistantMsg.id)
-        persistAsync()
     }
 
     fun deleteMessage(messageId: String) {
         val convId = _uiState.value.activeConversationId ?: return
+        if (_uiState.value.activeStreamingMessage?.id == messageId) stopGenerating(convId)
         _uiState.update { state ->
             state.copy(
                 conversations = state.conversations.map { c ->
@@ -600,6 +687,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllHistory() {
+        _uiState.value.conversations.forEach { chat ->
+            chat.messages.filter { it.awaitingReply }.forEach { cancelRemote(chat.id, it.id) }
+        }
         streamJobs.values.forEach { it.cancel() }
         _uiState.update { it.copy(conversations = emptyList(), activeConversationId = null) }
         viewModelScope.launch {
