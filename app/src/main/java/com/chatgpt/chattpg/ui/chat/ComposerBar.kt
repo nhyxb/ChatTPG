@@ -73,12 +73,11 @@ fun ComposerSection(
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onPlusClick: () -> Unit,
+    onAttachAction: (AttachAction) -> Unit,
     onMicClick: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onPreviewAttachment: (Attachment) -> Unit,
     focusRequester: FocusRequester,
-    isAttachSheetOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalChatColors.current
@@ -92,8 +91,9 @@ fun ComposerSection(
         animationSpec = tween(170),
         label = "composerCorner"
     )
+    var menuOpen by remember { mutableStateOf(false) }
     val plusRotation by animateFloatAsState(
-        targetValue = if (isAttachSheetOpen) 45f else 0f,
+        targetValue = if (menuOpen) 45f else 0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
         label = "plusRotation"
     )
@@ -130,11 +130,12 @@ fun ComposerSection(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .pressBounce(onClick = onPlusClick)
+                    .pressBounce { menuOpen = true }
                     .padding(6.dp)
                     .background(colors.selection, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
+                AttachMenu(menuOpen, onDismiss = { menuOpen = false }, onSelect = onAttachAction)
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "添加附件或工具",

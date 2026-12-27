@@ -15,10 +15,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -33,20 +37,57 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.chatgpt.chattpg.data.model.BuiltInModels
-import com.chatgpt.chattpg.ui.components.OneUiCheck
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import com.chatgpt.chattpg.ui.theme.rememberRevealTimeline
 import com.chatgpt.chattpg.ui.theme.reveal
 
+enum class AttachAction(val title: String, val icon: ImageVector) {
+    CAMERA("拍照", Icons.Rounded.PhotoCamera),
+    PHOTOS("照片", Icons.Rounded.PhotoLibrary),
+    FILES("文件", Icons.Rounded.AttachFile),
+    PLUGINS("插件", Icons.Rounded.Extension)
+}
+
+@Composable
+internal fun AttachMenu(expanded: Boolean, onDismiss: () -> Unit, onSelect: (AttachAction) -> Unit) {
+    val colors = LocalChatColors.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(256.dp),
+        offset = DpOffset((-12).dp, 36.dp),
+        shape = RoundedCornerShape(30.dp),
+        containerColor = colors.composer,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        val timeline = rememberRevealTimeline(lastDelay = 26 * AttachAction.entries.lastIndex)
+        AttachAction.entries.forEachIndexed { index, action ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .reveal(delay = 26 * index, lift = 8.dp, timeline = timeline)
+                    .pressBounce(pressedScale = 0.97f) {
+                        onDismiss()
+                        onSelect(action)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(44.dp).background(colors.inset, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(action.icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(23.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(action.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AttachBottomSheet(
+fun PluginBottomSheet(
     onDismiss: () -> Unit,
-    onPickImages: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickFiles: () -> Unit,
     onAddSampleImages: () -> Unit,
     onAddSingleSampleImage: () -> Unit,
     onAddSampleFiles: () -> Unit,
@@ -70,35 +111,15 @@ fun AttachBottomSheet(
                     .clip(CircleShape)
                     .background(colors.handle)
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val actions = listOf(
-                    Triple("相册", Icons.Rounded.PhotoLibrary, onPickImages),
-                    Triple("拍照", Icons.Rounded.PhotoCamera, onTakePhoto),
-                    Triple("文件", Icons.Rounded.Description, onPickFiles),
-                    Triple("示例图", Icons.Rounded.AutoAwesome, onAddSampleImages)
-                )
-                val timeline = rememberRevealTimeline(lastDelay = 50 + 26 * actions.lastIndex)
-                actions.forEachIndexed { index, (label, icon, cb) ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .reveal(delay = 50 + 26 * index, lift = 18.dp, timeline = timeline)
-                            .pressBounce(onClick = { onDismiss(); cb() })
-                            .clip(RoundedCornerShape(21.dp))
-                            .background(colors.inset)
-                            .padding(vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(icon, contentDescription = label, tint = colors.accent, modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text(label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
+            Text(
+                "插件", color = colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+            )
+            SheetRow(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = "添加多张示例图片",
+                onClick = { onDismiss(); onAddSampleImages() }
+            )
             SheetRow(
                 icon = Icons.Rounded.Description,
                 title = "添加示例文档",
@@ -144,82 +165,6 @@ fun AttachBottomSheet(
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ModelBottomSheet(
-    selectedName: String,
-    transportLabel: String,
-    onSelect: (String) -> Unit,
-    onOpenTransport: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = LocalChatColors.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.card,
-        scrimColor = colors.scrim,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        dragHandle = null
-    ) {
-        Column(modifier = Modifier.padding(bottom = 30.dp)) {
-            Text(
-                "选择模型",
-                color = colors.textPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
-            )
-            BuiltInModels.forEach { model ->
-                val selected = model.name == selectedName
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pressBounce(pressedScale = 0.98f) {
-                            onSelect(model.name)
-                            onDismiss()
-                        }
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                model.name, color = if (selected) colors.accent else colors.textPrimary,
-                                fontSize = 17.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            if (model.badge.isNotEmpty()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    model.badge,
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(colors.inset)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(model.subtitle, color = colors.textSecondary, fontSize = 13.sp)
-                    }
-                    if (selected) {
-                        OneUiCheck()
-                    }
-                }
-            }
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.divider).padding(vertical = 8.dp))
-            SheetRow(
-                icon = Icons.Rounded.Bolt,
-                title = "服务端：$transportLabel",
-                subtitle = "查看同步状态",
-                onClick = { onDismiss(); onOpenTransport() }
-            )
         }
     }
 }

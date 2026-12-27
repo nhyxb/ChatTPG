@@ -61,7 +61,6 @@ internal enum class MoreAction(val title: String, val icon: Int) {
     IMAGES("图像", R.drawable.more_images),
     NEW_CHAT("新聊天", R.drawable.more_chat),
     VOICE("语音对话", R.drawable.more_voice),
-    MODEL("切换模型", R.drawable.more_model),
     SYNC("服务端同步", R.drawable.more_sync),
     CUSTOMIZE("自定义", R.drawable.more_customize),
     DATA("数据管理", R.drawable.more_data)

@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chatgpt.chattpg.data.model.AppSettings
-import com.chatgpt.chattpg.data.model.BuiltInModels
 import com.chatgpt.chattpg.data.model.ThemeMode
 import com.chatgpt.chattpg.ui.components.OneUiCheck
 import com.chatgpt.chattpg.ui.components.pressBounce
@@ -244,24 +243,6 @@ private fun GeneralPage(
                 onCheckedChange = { update(settings.copy(autoScrollStream = it)) },
                 showDivider = false
             )
-        }
-
-        SettingsSectionLabel("默认模型")
-        SettingsGroupCard {
-            BuiltInModels.forEachIndexed { idx, model ->
-                SettingRow(
-                    title = model.name,
-                    subtitle = model.subtitle,
-                    showChevron = false,
-                    showDivider = idx < BuiltInModels.lastIndex,
-                    trailing = {
-                        if (settings.selectedModel == model.name) {
-                            OneUiCheck()
-                        }
-                    },
-                    onClick = { update(settings.copy(selectedModel = model.name)) }
-                )
-            }
         }
     }
 }

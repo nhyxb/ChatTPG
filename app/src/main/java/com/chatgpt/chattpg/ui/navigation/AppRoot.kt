@@ -51,10 +51,10 @@ import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.MessageStatus
 import com.chatgpt.chattpg.data.model.ThemeMode
-import com.chatgpt.chattpg.ui.chat.AttachBottomSheet
+import com.chatgpt.chattpg.ui.chat.AttachAction
+import com.chatgpt.chattpg.ui.chat.PluginBottomSheet
 import com.chatgpt.chattpg.ui.chat.ChatScreen
 import com.chatgpt.chattpg.ui.chat.ChatViewModel
-import com.chatgpt.chattpg.ui.chat.ModelBottomSheet
 import com.chatgpt.chattpg.ui.chat.VoiceOverlay
 import com.chatgpt.chattpg.ui.components.AttachmentImageViewer
 import com.chatgpt.chattpg.ui.components.FilePreviewDialog
@@ -130,8 +130,7 @@ fun AppRoot() {
     val currentRoute = routeStack.last()
 
     var drawerOpen by remember { mutableStateOf(false) }
-    var showAttachSheet by remember { mutableStateOf(false) }
-    var showModelSheet by remember { mutableStateOf(false) }
+    var showPlugins by remember { mutableStateOf(false) }
     var voiceOverlayOpen by remember { mutableStateOf(false) }
     var imageViewer by remember { mutableStateOf<Pair<List<Attachment>, Int>?>(null) }
     var previewFile by remember { mutableStateOf<Attachment?>(null) }
@@ -244,7 +243,6 @@ fun AppRoot() {
                             MainTabs(
                                 more = moreSelected,
                                 drawerOpen = drawerOpen,
-                                chatModel = state.settings.selectedModel.takeIf { state.activeMessages.isNotEmpty() },
                                 onTabChange = { more ->
                                     focusManager.clearFocus()
                                     moreSelected = more
@@ -255,7 +253,6 @@ fun AppRoot() {
                                 },
                                 onOpenSettings = { pushRoute(AppRoute.Settings) },
                                 onOpenVoice = { voiceOverlayOpen = true },
-                                onOpenModel = { showModelSheet = true }
                             ) { more ->
                                 if (more) {
                                     MoreScreen(
@@ -269,7 +266,6 @@ fun AppRoot() {
                                                     popToChat()
                                                 }
                                                 MoreAction.VOICE -> voiceOverlayOpen = true
-                                                MoreAction.MODEL -> showModelSheet = true
                                                 MoreAction.SYNC -> pushRoute(AppRoute.SettingDetail("transport"))
                                                 MoreAction.CUSTOMIZE -> pushRoute(AppRoute.SettingDetail("customize"))
                                                 MoreAction.DATA -> pushRoute(AppRoute.SettingDetail("data"))
@@ -286,10 +282,22 @@ fun AppRoot() {
                                         state = state,
                                         vm = vm,
                                         focusRequester = focusRequester,
-                                        isAttachSheetOpen = showAttachSheet,
                                         speakingId = speakingId,
                                         onOpenVoice = { voiceOverlayOpen = true },
-                                        onOpenAttachSheet = { showAttachSheet = true },
+                                        onAttachAction = { action ->
+                                            when (action) {
+                                                AttachAction.CAMERA -> try {
+                                                    cameraLauncher.launch(null)
+                                                } catch (e: ActivityNotFoundException) {
+                                                    showSnack("设备上未找到相机应用，可在插件中试用示例图片")
+                                                }
+                                                AttachAction.PHOTOS -> photoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                                AttachAction.FILES -> filePickerLauncher.launch(arrayOf("*/*"))
+                                                AttachAction.PLUGINS -> showPlugins = true
+                                            }
+                                        },
                                         onImageViewer = { imgs, idx -> imageViewer = imgs to idx },
                                         onPreviewFile = { att -> previewFile = att },
                                         onSpeakMessage = { msg ->
@@ -366,38 +374,13 @@ fun AppRoot() {
             }
 
             // 底部弹层与全屏覆盖层
-            if (showAttachSheet) {
-                AttachBottomSheet(
-                    onDismiss = { showAttachSheet = false },
-                    onPickImages = {
-                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    onTakePhoto = {
-                        try {
-                            cameraLauncher.launch(null)
-                        } catch (e: ActivityNotFoundException) {
-                            showSnack("设备上未找到相机应用，可试用示例图片")
-                        }
-                    },
-                    onPickFiles = {
-                        filePickerLauncher.launch(arrayOf("*/*"))
-                    },
+            if (showPlugins) {
+                PluginBottomSheet(
+                    onDismiss = { showPlugins = false },
                     onAddSampleImages = { vm.addSampleImageAttachments() },
                     onAddSingleSampleImage = { vm.addSingleSampleImage(0) },
                     onAddSampleFiles = { vm.addSampleFileAttachments() },
                     onPromptSelected = { prompt -> vm.sendCurrent(overrideText = prompt) }
-                )
-            }
-
-            if (showModelSheet) {
-                ModelBottomSheet(
-                    selectedName = state.settings.selectedModel,
-                    transportLabel = state.transportStatus?.label ?: "正在同步",
-                    onSelect = { modelName ->
-                        vm.updateSettings(state.settings.copy(selectedModel = modelName))
-                    },
-                    onOpenTransport = { pushRoute(AppRoute.SettingDetail("transport")) },
-                    onDismiss = { showModelSheet = false }
                 )
             }
 

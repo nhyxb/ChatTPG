@@ -59,10 +59,9 @@ fun ChatScreen(
     state: ChatUiState,
     vm: ChatViewModel,
     focusRequester: FocusRequester,
-    isAttachSheetOpen: Boolean,
     speakingId: String?,
     onOpenVoice: () -> Unit,
-    onOpenAttachSheet: () -> Unit,
+    onAttachAction: (AttachAction) -> Unit,
     onImageViewer: (List<Attachment>, Int) -> Unit,
     onPreviewFile: (Attachment) -> Unit,
     onSpeakMessage: (ChatMessage) -> Unit,
@@ -241,7 +240,7 @@ fun ChatScreen(
             onTextChange = vm::setComposerText,
             onSend = { vm.sendCurrent() },
             onStop = { vm.stopGenerating() },
-            onPlusClick = onOpenAttachSheet,
+            onAttachAction = onAttachAction,
             onMicClick = onOpenVoice,
             onRemoveAttachment = vm::removePendingAttachment,
             onPreviewAttachment = { att ->
@@ -252,8 +251,7 @@ fun ChatScreen(
                     onPreviewFile(att)
                 }
             },
-            focusRequester = focusRequester,
-            isAttachSheetOpen = isAttachSheetOpen
+            focusRequester = focusRequester
         )
     }
 }
