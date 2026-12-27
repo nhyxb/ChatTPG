@@ -1,16 +1,20 @@
 package com.chatgpt.chattpg.ui.navigation
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -31,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -44,7 +49,8 @@ import com.chatgpt.chattpg.ui.icons.voiceWaveIcon
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
 
-/** 顶栏和底栏留在原位，只有两栏之间的内容随标签切换。 */
+/** 顶栏和底栏留在原位，只有两栏之间的内容随标签切换。键盘弹出时底栏让位，输入框直接贴在键盘上方。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MainTabs(
     more: Boolean,
@@ -57,6 +63,10 @@ internal fun MainTabs(
 ) {
     val colors = LocalChatColors.current
     val ink = colors.textPrimary
+    // 看动画的目标值而不是当前值：键盘一开始收起底栏就能回落，不必等键盘完全收起再把输入框顶上去。
+    val imeOpening = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
+    // 底栏收起后由这段间距把输入框和键盘隔开。
+    val keyboardGap by animateDpAsState(if (imeOpening) 10.dp else 0.dp, tween(200, easing = OneUiEmphasized), label = "keyboardGap")
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .then(if (drawerOpen) Modifier else Modifier.imePadding())
@@ -104,8 +114,17 @@ internal fun MainTabs(
             },
             label = "mainTab"
         ) { showMore -> content(showMore) }
-        TabBar(more, onTabChange)
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(keyboardGap))
+        AnimatedVisibility(
+            visible = !imeOpening,
+            enter = fadeIn(tween(150, delayMillis = 60)) + expandVertically(tween(240, easing = OneUiEmphasized)),
+            exit = fadeOut(tween(80)) + shrinkVertically(tween(200, easing = OneUiEmphasized))
+        ) {
+            Column {
+                TabBar(more, onTabChange)
+                Spacer(Modifier.height(4.dp))
+            }
+        }
     }
 }
 
