@@ -51,7 +51,7 @@ data class ChatColors(
 // Resolve both palettes here since the app theme may differ from the device's night mode.
 val DarkChatColors = ChatColors(
     isDark = true,
-    background = Color.Black,
+    background = Color(0xFF05060C),
     card = Color(0xFF171717),
     composer = Color(0xFF27272A),
     circleButton = Color(0xFF252528),
@@ -77,7 +77,7 @@ val DarkChatColors = ChatColors(
 
 val LightChatColors = ChatColors(
     isDark = false,
-    background = Color(0xFFF2F2F6),
+    background = Color(0xFFF4F0E8),
     card = Color.White,
     composer = Color.White,
     circleButton = Color.White,

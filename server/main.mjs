@@ -13,6 +13,7 @@ const MB = 1024 * 1024;
 const assets = new Map([
   ['/', ['client/index.html', 'text/html']],
   ['/app.js', ['client/app.js', 'text/javascript']],
+  ['/singularity.js', ['client/singularity.js', 'text/javascript']],
   ['/markdown.js', ['client/markdown.js', 'text/javascript']],
   ['/sync.js', ['client/sync.js', 'text/javascript']],
   ['/style.css', ['client/style.css', 'text/css']],

@@ -31,7 +31,9 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,13 +46,21 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +102,20 @@ fun ComposerSection(
         label = "composerCorner"
     )
     var menuOpen by remember { mutableStateOf(false) }
+    // 用 TextFieldValue 维护光标位置，支持实体键盘 Shift+回车在光标处插入换行。
+    var fieldValue by remember { mutableStateOf(TextFieldValue(text)) }
+    var lastEnterSendMs by remember { mutableLongStateOf(0L) }
+    fun sendFromEnter() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastEnterSendMs < 400L) return
+        lastEnterSendMs = now
+        onSend()
+    }
+    LaunchedEffect(text) {
+        if (fieldValue.text != text) {
+            fieldValue = fieldValue.copy(text = text, selection = TextRange(text.length))
+        }
+    }
     val plusRotation by animateFloatAsState(
         targetValue = if (menuOpen) 45f else 0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
@@ -154,12 +178,39 @@ fun ComposerSection(
                 contentAlignment = if (text.isEmpty() && !isFocused) Alignment.Center else Alignment.CenterStart
             ) {
                 BasicTextField(
-                    value = text,
-                    onValueChange = onTextChange,
+                    value = fieldValue,
+                    onValueChange = { v ->
+                        fieldValue = v
+                        if (v.text != text) onTextChange(v.text)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
-                        .onFocusChanged { isFocused = it.isFocused },
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            val enterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
+                            if (!enterKey) return@onPreviewKeyEvent false
+                            when {
+                                event.isShiftPressed && enterToSend -> {
+                                    // 拦截 Shift+回车，防止输入法把带 ImeAction.Send 的回车当作发送。
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        val raw = fieldValue.text
+                                        val start = fieldValue.selection.start.coerceIn(0, raw.length)
+                                        val end = fieldValue.selection.end.coerceIn(0, raw.length)
+                                        val next = raw.substring(0, start) + "\n" + raw.substring(end)
+                                        fieldValue = TextFieldValue(next, selection = TextRange(start + 1))
+                                        onTextChange(next)
+                                    }
+                                    true
+                                }
+                                enterToSend && canSend && !event.isShiftPressed -> {
+                                    // 回车直接发送（KeyDown 消费后不再插入换行，KeyUp 触发发送并做短时防重）。
+                                    if (event.type == KeyEventType.KeyUp) sendFromEnter()
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
                     textStyle = TextStyle(
                         color = colors.textPrimary,
                         fontSize = 19.sp,
@@ -175,9 +226,7 @@ fun ComposerSection(
                     ),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (canSend) {
-                                onSend()
-                            }
+                            if (canSend) sendFromEnter()
                         },
                         onDone = { keyboard?.hide() }
                     ),

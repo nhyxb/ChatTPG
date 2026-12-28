@@ -87,7 +87,8 @@ test('web client at root and admin WebUI at /admin are served without a token',a
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   for (const [route, marker] of [
-    ['/', '/app.js'], ['/app.js', 'launchStream'], ['/sync.js', 'mergeState'], ['/markdown.js', 'renderMarkdown'],
+    ['/', '/app.js'], ['/', 'hero-switch'], ['/app.js', 'launchStream'], ['/singularity.js', 'createSingularity'],
+    ['/sync.js', 'mergeState'], ['/markdown.js', 'renderMarkdown'],
     ['/style.css', '--user-bubble'], ['/manifest.webmanifest', 'ChatTPG'], ['/icon.svg', '<svg'],
     ['/admin', '/admin/app.js'], ['/admin/', '/admin/app.js'], ['/admin/app.js', '/api/'], ['/admin/style.css', '--accent']
   ]) {

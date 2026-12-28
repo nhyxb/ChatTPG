@@ -79,6 +79,7 @@ fun DrawerContainer(
     onDrawerOpenChange: (Boolean) -> Unit,
     drawerContent: @Composable (closeDrawer: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    swipeEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colors = LocalChatColors.current
@@ -165,7 +166,8 @@ fun DrawerContainer(
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
         Box(
-            Modifier.fillMaxSize().pointerInput(screenWidthPx, drawerWidthPx, heightPx, drawerOpen) {
+            Modifier.fillMaxSize().then(
+                if (swipeEnabled) Modifier.pointerInput(screenWidthPx, drawerWidthPx, heightPx, drawerOpen) {
                 val tracker = VelocityTracker()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -229,7 +231,8 @@ fun DrawerContainer(
                         }
                     }
                 }
-            }
+            } else Modifier
+            )
         ) {
             // 背景页：原位保持（去掉旧的缩放与平移），随展开度渐进模糊。
             Box(

@@ -228,7 +228,7 @@ private fun GeneralPage(
         SettingsGroupCard {
             SettingSwitchRow(
                 title = "回车键发送消息",
-                subtitle = "开启后键盘回车直接发送，关闭则换行",
+                subtitle = "开启后回车直接发送，Shift+回车换行",
                 checked = settings.enterToSend,
                 onCheckedChange = { update(settings.copy(enterToSend = it)) }
             )

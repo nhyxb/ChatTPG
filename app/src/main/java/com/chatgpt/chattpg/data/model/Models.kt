@@ -76,7 +76,7 @@ data class PersonaConfig(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val fontScale: Float = 1.0f,
-    val enterToSend: Boolean = false,
+    val enterToSend: Boolean = true,
     val hapticFeedback: Boolean = true,
     val autoScrollStream: Boolean = true,
     val showReasoning: Boolean = true,

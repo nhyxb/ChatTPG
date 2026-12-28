@@ -5,7 +5,7 @@ export function DEFAULT_SETTINGS() {
   return {
     themeMode: 'DARK',
     fontScale: 1.0,
-    enterToSend: false,
+    enterToSend: true,
     hapticFeedback: true,
     autoScrollStream: true,
     showReasoning: true,

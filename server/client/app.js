@@ -1,5 +1,6 @@
 // ChatTPG 网页端：与 Android 客户端共享同一套服务端会话与设置。
 import { renderMarkdown } from './markdown.js';
+import { createSingularity } from './singularity.js';
 import { DEFAULT_SETTINGS, emptyWire, eq, mergeState, normalizeState } from './sync.js';
 
 const $ = id => document.getElementById(id);
@@ -14,7 +15,7 @@ function uuid() {
   });
 }
 
-const LS = { token: 'chattpg.token', state: 'chattpg.state.v1', base: 'chattpg.base.v1', device: 'chattpg.device.v1' };
+const LS = { token: 'chattpg.token', state: 'chattpg.state.v1', base: 'chattpg.base.v1', device: 'chattpg.device.v1', singularity: 'chattpg.singularity.v1' };
 const MODEL_IDS = {
   'ChatTPG 5.2': 'gpt-5.2',
   'ChatTPG 5.2 思考': 'gpt-5.2-thinking',
@@ -36,6 +37,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   volume: '<path d="M4 9.5v5h3.5l4.5 3.8V5.7L7.5 9.5H4z"/><path d="M15.8 8.8a4.6 4.6 0 0 1 0 6.4M18.4 6.4a8 8 0 0 1 0 11.2"/>',
+  volumeOff: '<path d="M4 9.5v5h3.5l4.5 3.8V5.7L7.5 9.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
   thumbUp: '<path d="M7 11v9H4.5A1.5 1.5 0 0 1 3 18.5v-6A1.5 1.5 0 0 1 4.5 11H7zm0 0 4-7.2a1.9 1.9 0 0 1 3 1.7V9h4a2 2 0 0 1 2 2.3l-1.1 6.3A3 3 0 0 1 15.9 20H7"/>',
   thumbDown: '<path d="M17 13V4h2.5A1.5 1.5 0 0 1 21 5.5v6a1.5 1.5 0 0 1-1.5 1.5H17zm0 0-4 7.2a1.9 1.9 0 0 1-3-1.7V15H6a2 2 0 0 1-2-2.3l1.1-6.3A3 3 0 0 1 8.1 4H17"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4M4 4v4.5h4.5M4 13a8 8 0 0 0 14.6 4M20 20v-4.5h-4.5"/>',
@@ -115,8 +117,11 @@ const S = {
   moreQuery: '',
   renderedConv: undefined, lastRenderSig: '', stickBottom: true,
   viewer: null, speakingId: null,
-  settingsFromMore: false
+  settingsFromMore: false,
+  singularity: { density: 1, sound: true }   // 仅保存在此浏览器的奇点展示偏好
 };
+
+let singularity = null;
 
 const desktopMQ = window.matchMedia('(min-width: 900px)');
 const isDesktop = () => desktopMQ.matches;
@@ -168,6 +173,12 @@ function loadLocal() {
     if (b) S.base = normalizeState(JSON.parse(b));
   } catch {}
   if (!S.settings) S.settings = DEFAULT_SETTINGS();
+  // 一次性迁移到默认「回车发送、Shift+回车换行」，之后仍可在设置中关闭。
+  if (localStorage.getItem('chattpg.enterSendMigrated.v2') !== '1') {
+    S.settings = { ...S.settings, enterToSend: true };
+    try { localStorage.setItem('chattpg.enterSendMigrated.v2', '1'); } catch {}
+    saveLocal();
+  }
   S.device = localStorage.getItem(LS.device) || '';
   if (!S.device) { S.device = uuid(); try { localStorage.setItem(LS.device, S.device); } catch {} }
 }
@@ -189,98 +200,56 @@ function readTokenFromUrl() {
   return '';
 }
 
-// ---------- 主题与首页波纹 ----------
+// ---------- 主题与奇点背景 ----------
 function resolvedDark() {
   const mode = S.settings?.themeMode || 'DARK';
   if (mode === 'LIGHT') return false;
   if (mode === 'SYSTEM') return window.matchMedia('(prefers-color-scheme: dark)').matches;
   return true;
 }
-let waveKey = '';
 function applyTheme() {
   const dark = resolvedDark();
-  const next = dark ? 'dark' : 'light';
-  const changed = document.documentElement.dataset.theme !== next;
-  document.documentElement.dataset.theme = next;
-  $('theme-color')?.setAttribute('content', dark ? '#000000' : '#F2F2F6');
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('theme-color')?.setAttribute('content', dark ? '#05060c' : '#f4f0e8');
   const fs = clamp(Number(S.settings?.fontScale) || 1, 0.8, 1.35);
   document.documentElement.style.setProperty('--fs', String(fs));
-  if (changed) { waveKey = ''; if (S.ready) drawWave(); }
+  singularity?.syncTheme(dark);
 }
-
-function drawWave() {
-  const canvas = $('wave');
-  if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.round(rect.width), h = Math.round(rect.height);
-  if (!w || !h) return;
-  const dark = resolvedDark();
-  const desktop = isDesktop();
-  const key = `${w}x${h}:${dark}:${desktop}`;
-  if (key === waveKey) return;
-  waveKey = key;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const blue = dark ? [65, 135, 255] : [104, 166, 255];
-  const violet = dark ? [135, 95, 255] : [166, 148, 255];
-  const cyan = [100, 218, 255];
-  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
-  // 椭圆径向辉光：宽屏下柔和铺满左右，不缩成小块
-  const drawGlow = (cx, cy, rx, ry, color, alpha) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, ry / rx);
-    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    grad.addColorStop(0, rgba(color, alpha));
-    grad.addColorStop(1, rgba(color, 0));
-    ctx.fillStyle = grad;
-    ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
-    ctx.restore();
-  };
-  if (desktop) {
-    drawGlow(w * 0.22, h * 0.62, w * 0.34, h * 0.34, blue, 0.22);
-    drawGlow(w * 0.84, h * 0.52, w * 0.32, h * 0.34, violet, 0.2);
-  } else {
-    const m = Math.min(w, h);
-    drawGlow(w * 0.2, h * 0.66, m * 0.48, m * 0.48, blue, 0.22);
-    drawGlow(w * 0.93, h * 0.55, m * 0.43, m * 0.43, violet, 0.21);
-  }
-  const ribbon = ctx.createLinearGradient(0, 0, w, 0);
-  ribbon.addColorStop(0, rgba(cyan, 0.45));
-  ribbon.addColorStop(0.35, rgba(blue, 0.74));
-  ribbon.addColorStop(0.7, rgba(violet, 0.62));
-  ribbon.addColorStop(1, rgba(blue, 0.56));
-  const wave = t => {
-    const p = new Path2D();
-    if (desktop) {
-      // 桌面：两侧弧线从高处舒展落下，波谷托在输入胶囊下方一点，环抱问候与输入区
-      p.moveTo(-w * 0.04, h * (0.36 + t * 0.12));
-      p.bezierCurveTo(w * 0.30, h * (0.77 - t * 0.10), w * 0.66, h * (0.75 + t * 0.08), w * 1.04, h * (0.30 + t * 0.18));
-    } else {
-      p.moveTo(-w * 0.04, h * (0.54 + t * 0.14));
-      p.bezierCurveTo(w * 0.33, h * (0.82 - t * 0.09), w * 0.62, h * (0.82 + t * 0.10), w * 1.04, h * (0.39 + t * 0.21));
+function loadSingularityPrefs() {
+  const defaults = { density: 1, sound: true };
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS.singularity) || 'null');
+    if (raw && typeof raw === 'object') {
+      const density = Number(raw.density);
+      return { density: [0.45, 1, 1.5].includes(density) ? density : 1, sound: raw.sound !== false };
     }
-    return p;
-  };
-  const bands = Array.from({ length: 22 }, (_, i) => wave(i / 21));
-  const scale = desktop ? Math.min(1.15, h / 960) : w / 720;
-  ctx.strokeStyle = ribbon;
-  ctx.lineCap = 'round';
-  for (let i = 0; i < bands.length; i++) {
-    const strength = 1 - i / bands.length;
-    ctx.globalAlpha = 0.36 * strength * strength;
-    ctx.lineWidth = Math.max(1, 1.55 * scale);
-    ctx.stroke(bands[i]);
-  }
-  ctx.lineWidth = Math.max(0.8, 0.7 * scale);
-  ctx.globalAlpha = 0.72; ctx.stroke(bands[0]);
-  ctx.globalAlpha = 0.38; ctx.stroke(bands[5]);
-  ctx.globalAlpha = 1;
+  } catch {}
+  return defaults;
+}
+function saveSingularityPrefs() {
+  try { localStorage.setItem(LS.singularity, JSON.stringify(S.singularity)); } catch {}
+}
+function updateSoundButton() {
+  const btn = $('btn-sound');
+  if (!btn) return;
+  const on = S.singularity.sound !== false;
+  btn.innerHTML = icon(on ? 'volume' : 'volumeOff', 18);
+  btn.setAttribute('aria-label', on ? '关闭奇点音效' : '开启奇点音效');
+  btn.title = on ? '关闭奇点音效' : '开启奇点音效';
+}
+function setSingularityDensity(value) {
+  S.singularity = { ...S.singularity, density: Number(value) || 1 };
+  saveSingularityPrefs();
+  singularity?.setDensity(S.singularity.density);
+}
+function setSingularitySound(enabled) {
+  S.singularity = { ...S.singularity, sound: !!enabled };
+  saveSingularityPrefs();
+  singularity?.setSoundEnabled(S.singularity.sound);
+  updateSoundButton();
+}
+function scheduleSingularityResize() {
+  requestAnimationFrame(() => singularity?.resize());
 }
 
 // ---------- 附件 Blob 缓存 ----------
@@ -611,16 +580,18 @@ function messageNode(msg) {
   const imagePending = S.pendingImages.has(msg.id) && (streaming || msg.status === 'THINKING');
   const done = msg.status === 'DONE' || msg.status === 'STOPPED' || msg.status === 'ERROR';
   return h('div', { class: `msg assistant${streaming ? ' streaming' : ''}`, 'data-mid': msg.id },
-    h('div', { class: 'thinking', hidden: !thinking },
-      h('span', { class: 'brand-mark', html: LOGO }), h('span', { class: 'shimmer', text: '正在思考…' })),
-    (msg.reasoning && S.settings.showReasoning !== false) ? reasoningNode(msg) : null,
-    h('div', { class: `md${streaming ? ' live' : ''}`, html: renderMarkdown(msg.content) }),
-    msg.attachments?.length ? attachmentsNode(msg, msg.attachments, 'assistant') : null,
-    h('div', { class: 'image-pending', hidden: !imagePending },
-      h('span', { class: 'brand-mark', html: LOGO }), h('span', { class: 'shimmer', text: '正在生成图片…' })),
-    msg.status === 'STOPPED' ? h('div', { class: 'stopped', text: '已停止生成' }) : null,
-    msg.status === 'ERROR' ? errorNode(msg) : null,
-    done ? actionsNode(msg) : null);
+    h('div', { class: 'ai-avatar', html: LOGO }),
+    h('div', { class: 'ai-body' },
+      h('div', { class: 'thinking', hidden: !thinking },
+        h('span', { class: 'shimmer', text: '正在思考…' })),
+      (msg.reasoning && S.settings.showReasoning !== false) ? reasoningNode(msg) : null,
+      h('div', { class: `md${streaming ? ' live' : ''}`, html: renderMarkdown(msg.content) }),
+      msg.attachments?.length ? attachmentsNode(msg, msg.attachments, 'assistant') : null,
+      h('div', { class: 'image-pending', hidden: !imagePending },
+        h('span', { class: 'shimmer', text: '正在生成图片…' })),
+      msg.status === 'STOPPED' ? h('div', { class: 'stopped', text: '已停止生成' }) : null,
+      msg.status === 'ERROR' ? errorNode(msg) : null,
+      done ? actionsNode(msg) : null));
 }
 
 function refreshLiveMessage(msg) {
@@ -677,7 +648,7 @@ function renderChat() {
     greeting.hidden = false; wrap.hidden = true;
     $('messages').replaceChildren();
     S.renderedConv = null; S.lastRenderSig = '';
-    requestAnimationFrame(drawWave);
+    scheduleSingularityResize();
   } else {
     greeting.hidden = true; wrap.hidden = false;
     renderMessages();
@@ -1304,13 +1275,14 @@ function runMoreAction(action) {
 }
 
 // ---------- 设置 ----------
-function segmented(key, options, value, extra = '') {
+function segmented(key, options, value, extra = '', onPick = null) {
   const wrap = h('div', { class: `segmented ${extra}`.trim() });
   for (const [val, label] of options) {
     const b = h('button', { class: `seg-btn${val === value ? ' active' : ''}`, type: 'button', text: label });
     b.addEventListener('click', () => {
       for (const x of wrap.children) x.classList.toggle('active', x === b);
-      updateSettings({ [key]: val });
+      if (onPick) onPick(val);
+      else updateSettings({ [key]: val });
     });
     wrap.append(b);
   }
@@ -1390,12 +1362,16 @@ function renderSettings() {
   const tokenMasked = S.token ? S.token.slice(0, 4) + '••••' + S.token.slice(-3) : '未设置';
   const inner = h('div', { class: 'settings-inner' },
     setSection(null, '外观与显示', [
-      setRowFull('主题', null, segmented('themeMode', [['DARK', '深色'], ['LIGHT', '浅色'], ['SYSTEM', '跟随系统']], s.themeMode, 'wide')),
+      setRowFull('主题', '与首页及顶栏的黑洞 × 白洞开关实时联动', segmented('themeMode', [['DARK', '深色'], ['LIGHT', '浅色'], ['SYSTEM', '跟随系统']], s.themeMode, 'wide')),
       setRow('字体大小', '调整聊天内容与输入文字的大小', h('div', { class: 'set-control' }, slider, fontValue)),
       setRow('显示思考过程', '在支持推理的回答中展示思考摘要', switchControl(s.showReasoning !== false, v => updateSettings({ showReasoning: v })))
     ]),
+    setSection(null, '奇点背景', [
+      setRowFull('背景粒子密度', '影响全屏星海粒子与涡旋爆发；仅保存在此浏览器', segmented(null, [[0.45, '柔和'], [1, '标准'], [1.5, '沉浸']], Number(S.singularity.density), 'wide', v => setSingularityDensity(v))),
+      setRow('引力交互音效', '拖拽摩擦、黑洞坍缩低频与白洞喷发和弦（Web Audio）；仅保存在此浏览器', switchControl(S.singularity.sound, v => setSingularitySound(v)))
+    ]),
     setSection(null, '交互', [
-      setRow('回车键发送消息', '开启后回车直接发送，关闭则换行（Ctrl+Enter 始终发送）', switchControl(!!s.enterToSend, v => updateSettings({ enterToSend: v }))),
+      setRow('回车键发送消息', '开启后回车直接发送，Shift+回车换行', switchControl(!!s.enterToSend, v => updateSettings({ enterToSend: v }))),
       setRow('流式回复自动滚动', '回复生成时自动跟随到最新内容', switchControl(s.autoScrollStream !== false, v => updateSettings({ autoScrollStream: v })))
     ]),
     buildPersonaSection(p),
@@ -1433,6 +1409,7 @@ function openSettingsSection(id) {
 // ---------- 顶栏 / 视图切换 ----------
 function renderTopbar() {
   const left = $('btn-drawer'), action = $('btn-top-action'), title = $('top-title');
+  const mini = $('mini-switch'), sound = $('btn-sound');
   const desktop = isDesktop();
   applySideState();
   const toggle = $('btn-toggle-side');
@@ -1462,7 +1439,11 @@ function renderTopbar() {
     title.hidden = false;
     title.textContent = '设置';
     action.hidden = true;
+    if (mini) mini.hidden = true;
+    if (sound) sound.hidden = true;
   } else {
+    if (mini) mini.hidden = false;
+    if (sound) sound.hidden = false;
     left.hidden = desktop;
     left.innerHTML = icon('drawer', 26);
     left.title = '侧栏'; left.setAttribute('aria-label', '打开侧栏');
@@ -1509,6 +1490,7 @@ function renderView() {
   if (chat) renderChat();
   else if (more) renderMore();
   else renderSettings();
+  scheduleSingularityResize();
 }
 function renderAll() {
   applyTheme();
@@ -1975,8 +1957,8 @@ function bindEvents() {
   ta.addEventListener('blur', () => { $('composer').classList.remove('focused'); $('chat-view').classList.remove('typing'); });
   ta.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing) return;
-    const coarse = window.matchMedia('(pointer: coarse)').matches;
-    if (e.ctrlKey || e.metaKey || (S.settings.enterToSend && !coarse && !e.shiftKey)) {
+    // 回车发送、Shift+回车换行（Ctrl/Cmd+Enter 也可发送）。
+    if (!e.shiftKey && (S.settings.enterToSend !== false || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       sendCurrent();
     }
@@ -2009,6 +1991,13 @@ function bindEvents() {
   $('btn-top-action').addEventListener('click', () => { if (S.view === 'more') openSettingsSection(null); else startVoiceInput(); });
   $('tab-home').addEventListener('click', () => { if (S.view !== 'chat') showView('chat'); });
   $('tab-more').addEventListener('click', () => { if (S.view !== 'more') showView('more'); });
+  $('btn-sound').addEventListener('click', () => {
+    setSingularitySound(!S.singularity.sound);
+    toast(S.singularity.sound ? '奇点音效已开启' : '已静音');
+  });
+  document.querySelectorAll('[data-prompt]').forEach(el => el.addEventListener('click', () => {
+    if (S.ready) sendCurrent(el.dataset.prompt);
+  }));
 
   // 侧栏
   $('drawer-scrim').addEventListener('click', closeDrawer);
@@ -2138,9 +2127,8 @@ function bindEvents() {
 
   // 其他
   window.addEventListener('resize', () => {
+    singularity?.resize();
     if (!S.ready) return;
-    waveKey = '';
-    if (S.view === 'chat') requestAnimationFrame(drawWave);
     closeAttachMenu();
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S.ready) applyTheme(); });
@@ -2148,7 +2136,7 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ready) { syncNow(); recoverReplies(); } });
   window.addEventListener('focus', () => { if (S.ready) syncNow(); });
   window.addEventListener('online', () => { if (S.ready) syncNow(); });
-  try { new ResizeObserver(() => { if (S.ready && S.view === 'chat') drawWave(); }).observe($('greeting')); } catch {}
+  try { new ResizeObserver(() => { singularity?.resize(); }).observe($('greeting')); } catch {}
 
   // 侧栏边缘滑动
   let touchStart = null;
@@ -2183,6 +2171,7 @@ function initIcons() {
   $('drawer-search-clear').innerHTML = icon('close', 18);
   $('more-search-icon').innerHTML = icon('search', 28);
   $('more-search-voice').innerHTML = icon('mic', 27);
+  updateSoundButton();
   document.querySelectorAll('[data-icon]').forEach(el => {
     const size = el.classList.contains('drawer-nav-icon') ? 28 : el.classList.contains('new-chat-icon') ? 25 : 24;
     el.innerHTML = icon(el.dataset.icon, size);
@@ -2197,6 +2186,7 @@ function startApp() {
   $('greeting-title').textContent = weekdayGreeting();
   renderAll();
   renderTray();
+  scheduleSingularityResize();
   syncNow();
   recoverReplies();
   clearInterval(syncInterval);
@@ -2230,9 +2220,18 @@ function logout() {
 }
 
 async function boot() {
-  initIcons();
   try { S.sideCollapsed = localStorage.getItem('chattpg.sideCollapsed') === '1'; } catch {}
   loadLocal();
+  S.singularity = loadSingularityPrefs();
+  initIcons();
+  singularity = createSingularity({
+    initialDark: resolvedDark(),
+    density: S.singularity.density,
+    soundEnabled: S.singularity.sound,
+    onThemeChange: dark => updateSettings({ themeMode: dark ? 'DARK' : 'LIGHT' })
+  });
+  singularity.resize();
+  singularity.start();
   applyTheme();
   bindEvents();
   const urlToken = readTokenFromUrl();

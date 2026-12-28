@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-  <meta name="theme-color" content="#000000" id="theme-color">
+  <meta name="theme-color" content="#05060c" id="theme-color">
   <meta name="description" content="ChatTPG 网页端：与 Android 客户端共享会话和设置">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,6 +18,9 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <!-- 全屏宇宙星海 / 白洞光场背景与涡旋粒子层 -->
+  <canvas id="bg-canvas" aria-hidden="true"></canvas>
+
   <section id="login-view" class="login" hidden>
     <div class="login-glow" aria-hidden="true"></div>
     <div class="login-card">
@@ -41,14 +44,28 @@
           <button id="btn-toggle-side" class="icon-btn top-side-toggle" type="button" aria-label="显示侧边栏" title="显示侧边栏（Ctrl+B）" hidden></button>
         </div>
         <h1 id="top-title" class="top-title" hidden>设置</h1>
-        <button id="btn-top-action" class="circle-btn primary top-right" aria-label="语音输入" title="语音输入"></button>
+        <div class="topbar-right">
+          <div id="mini-switch" class="mini-singularity" role="switch" tabindex="0" aria-checked="true" aria-label="切换黑洞 / 白洞主题" title="点击或拖拽切换黑洞 / 白洞主题">
+            <canvas id="mini-gl" aria-hidden="true"></canvas>
+          </div>
+          <button id="btn-sound" class="circle-btn sound-btn" type="button" aria-label="开关奇点音效" title="开关奇点音效"></button>
+          <button id="btn-top-action" class="circle-btn primary top-right" aria-label="语音输入" title="语音输入"></button>
+        </div>
       </header>
       <main id="main" class="main">
         <section id="chat-view" class="view chat-view">
           <div id="greeting" class="greeting">
-            <canvas id="wave" class="wave" aria-hidden="true"></canvas>
+            <div id="hero-switch" class="hero-switch-wrap" role="switch" tabindex="0" aria-checked="true" aria-label="黑洞 / 白洞奇点开关" title="点击或拖拽黑洞吞噬白洞，切换 ChatTPG 视界 / 辐射主题">
+              <canvas id="hero-gl" aria-hidden="true"></canvas>
+            </div>
             <h2 id="greeting-title" class="greeting-title"></h2>
             <p class="greeting-sub">今天想聊些什么？</p>
+            <p class="greeting-tip">拖拽上方黑洞触发引力透镜与全屏涡旋，切换 ChatTPG 视界 / 辐射主题</p>
+            <div class="quick-prompts">
+              <button class="prompt-chip" type="button" data-prompt="帮我写一段 Kotlin 协程示例">写一段 Kotlin 代码</button>
+              <button class="prompt-chip" type="button" data-prompt="帮我画一张夜雨里的猫咪，霓虹灯氛围">生成夜雨猫咪图片</button>
+              <button class="prompt-chip" type="button" data-prompt="用三句话解释黑洞和白洞的区别">黑洞与白洞的区别</button>
+            </div>
           </div>
           <div id="messages-wrap" class="messages-wrap" hidden>
             <div id="messages" class="messages" role="log" aria-live="polite"></div>

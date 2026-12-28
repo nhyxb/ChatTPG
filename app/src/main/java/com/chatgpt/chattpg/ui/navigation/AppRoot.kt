@@ -66,6 +66,8 @@ import com.chatgpt.chattpg.ui.more.MoreAction
 import com.chatgpt.chattpg.ui.more.MoreScreen
 import com.chatgpt.chattpg.ui.settings.SettingsDetailScreen
 import com.chatgpt.chattpg.ui.settings.SettingsHomeScreen
+import com.chatgpt.chattpg.ui.singularity.SingularityBackdrop
+import com.chatgpt.chattpg.ui.singularity.rememberSingularityController
 import com.chatgpt.chattpg.ui.theme.ChatTheme
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import com.chatgpt.chattpg.ui.theme.OneUiEmphasized
@@ -105,6 +107,7 @@ fun AppRoot() {
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    val singularity = rememberSingularityController(darkTheme)
 
     val routeStack = remember { mutableStateListOf<AppRoute>(AppRoute.Chat) }
     val focusManager = LocalFocusManager.current
@@ -188,6 +191,7 @@ fun AppRoot() {
                 .fillMaxSize()
                 .background(colors.background)
         ) {
+            SingularityBackdrop(controller = singularity, modifier = Modifier.matchParentSize())
             AnimatedContent(
                 targetState = currentRoute,
                 transitionSpec = {
@@ -207,6 +211,7 @@ fun AppRoot() {
                     is AppRoute.Chat -> {
                         DrawerContainer(
                             drawerOpen = drawerOpen,
+                            swipeEnabled = !moreSelected || drawerOpen,
                             onDrawerOpenChange = { open ->
                                 drawerOpen = open
                                 if (open) focusManager.clearFocus()
@@ -270,7 +275,6 @@ fun AppRoot() {
                                                     vm.newChat()
                                                     popToChat()
                                                 }
-                                                MoreAction.VOICE -> voiceOverlayOpen = true
                                                 MoreAction.SYNC -> pushRoute(AppRoute.SettingDetail("transport"))
                                                 MoreAction.CUSTOMIZE -> pushRoute(AppRoute.SettingDetail("customize"))
                                                 MoreAction.DATA -> pushRoute(AppRoute.SettingDetail("data"))
@@ -280,7 +284,16 @@ fun AppRoot() {
                                             vm.selectConversation(id)
                                             popToChat()
                                         },
-                                        onToast = ::showSnack
+                                        onToast = ::showSnack,
+                                        singularity = singularity,
+                                        darkTheme = darkTheme,
+                                        onSingularityDarkChange = { dark ->
+                                            vm.updateSettings(
+                                                settings.copy(
+                                                    themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT
+                                                )
+                                            )
+                                        }
                                     )
                                 } else {
                                     ChatScreen(

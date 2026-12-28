@@ -19,9 +19,19 @@ class SettingsStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun load(): AppSettings = runCatching {
-        val raw = prefs.getString(KEY_SETTINGS, null) ?: return AppSettings()
+        val raw = prefs.getString(KEY_SETTINGS, null)
+        if (raw == null) {
+            val migrated = prefs.getBoolean(KEY_ENTER_SEND_MIGRATED, false)
+            if (!migrated) prefs.edit().putBoolean(KEY_ENTER_SEND_MIGRATED, true).apply()
+            return AppSettings(enterToSend = true)
+        }
         val settings = json.decodeFromString(AppSettings.serializer(), raw)
-        val migrated = settings.copy(selectedModel = settings.selectedModel.replace("ChatGPT ", "ChatTPG "))
+        val enterMigrated = prefs.getBoolean(KEY_ENTER_SEND_MIGRATED, false)
+        val migrated = settings.copy(
+            selectedModel = settings.selectedModel.replace("ChatGPT ", "ChatTPG "),
+            enterToSend = if (enterMigrated) settings.enterToSend else true
+        )
+        if (!enterMigrated) prefs.edit().putBoolean(KEY_ENTER_SEND_MIGRATED, true).apply()
         if (settings != migrated || "\"transport\":" in raw) save(migrated)
         migrated
     }.getOrDefault(AppSettings())
@@ -48,6 +58,7 @@ class SettingsStore(context: Context) {
 
     companion object {
         private const val KEY_SETTINGS = "app_settings_json"
+        private const val KEY_ENTER_SEND_MIGRATED = "enter_to_send_default_v2_migrated"
     }
 }
 

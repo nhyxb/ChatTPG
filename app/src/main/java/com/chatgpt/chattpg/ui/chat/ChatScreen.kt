@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChatScreen(
+internal fun ChatScreen(
     state: ChatUiState,
     vm: ChatViewModel,
     focusRequester: FocusRequester,
@@ -102,12 +102,10 @@ fun ChatScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.background)
     ) {
         // 中部内容区：键盘弹出时自动收缩，保证问候与输入框均不被遮挡
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (isEmpty) {
-                GreetingBackdrop(compact = WindowInsets.isImeVisible, modifier = Modifier.matchParentSize())
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)

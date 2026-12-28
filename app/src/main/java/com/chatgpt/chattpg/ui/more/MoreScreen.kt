@@ -36,6 +36,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -52,6 +55,8 @@ import com.chatgpt.chattpg.data.model.Conversation
 import com.chatgpt.chattpg.ui.components.floatingField
 import com.chatgpt.chattpg.ui.components.pressBounce
 import com.chatgpt.chattpg.ui.icons.micOutlineIcon
+import com.chatgpt.chattpg.ui.singularity.SingularityController
+import com.chatgpt.chattpg.ui.singularity.SingularitySwitchCanvas
 import com.chatgpt.chattpg.ui.theme.LocalChatColors
 import com.chatgpt.chattpg.ui.theme.rememberRevealTimeline
 import com.chatgpt.chattpg.ui.theme.reveal
@@ -60,7 +65,6 @@ internal enum class MoreAction(val title: String, val icon: Int) {
     FILES("资料空间", R.drawable.more_files),
     IMAGES("图像", R.drawable.more_images),
     NEW_CHAT("新聊天", R.drawable.more_chat),
-    VOICE("语音对话", R.drawable.more_voice),
     SYNC("服务端同步", R.drawable.more_sync),
     CUSTOMIZE("自定义", R.drawable.more_customize),
     DATA("数据管理", R.drawable.more_data)
@@ -72,7 +76,10 @@ internal fun MoreScreen(
     conversations: List<Conversation>,
     onAction: (MoreAction) -> Unit,
     onOpenChat: (String) -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    singularity: SingularityController,
+    darkTheme: Boolean,
+    onSingularityDarkChange: (Boolean) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
@@ -115,48 +122,146 @@ internal fun MoreScreen(
                     }
                 }
             } else {
-                ActionGrid(onAction)
+                ActionGrid(onAction, singularity, darkTheme, onSingularityDarkChange)
             }
         }
         SearchBar(query, { query = it }, focused, { focused = it }, onToast)
     }
 }
 
+private sealed interface MoreTile {
+    data class Action(val action: MoreAction) : MoreTile
+    data object Singularity : MoreTile
+}
+
+private fun buildMoreRows(columns: Int): List<List<MoreTile>> {
+    val tiles: List<MoreTile> = MoreAction.entries.map { MoreTile.Action(it) } + MoreTile.Singularity
+    val rows = mutableListOf<MutableList<MoreTile>>()
+    var used = 0
+    for (tile in tiles) {
+        val span = if (tile is MoreTile.Singularity) 2 else 1
+        if (rows.isEmpty() || used + span > columns) {
+            rows += mutableListOf<MoreTile>()
+            used = 0
+        }
+        rows.last() += tile
+        used += span
+    }
+    return rows
+}
+
 @Composable
-private fun ActionGrid(onAction: (MoreAction) -> Unit) {
+private fun ActionGrid(
+    onAction: (MoreAction) -> Unit,
+    singularity: SingularityController,
+    darkTheme: Boolean,
+    onSingularityDarkChange: (Boolean) -> Unit
+) {
     val colors = LocalChatColors.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = if (maxWidth >= 600.dp) 4 else 2
-        val gap = (maxHeight * 0.036f).coerceIn(12.dp, 22.dp)
-        val timeline = rememberRevealTimeline(lastDelay = 18 * MoreAction.entries.lastIndex)
-        val rows = remember(columns) { MoreAction.entries.chunked(columns) }
-        val height = ((maxHeight - gap * (rows.size + 2)) / rows.size).coerceIn(100.dp, 132.dp)
-        val inset = (height * 0.17f).coerceIn(14.dp, 21.dp)
+        val tileCount = MoreAction.entries.size + 1
+        val timeline = rememberRevealTimeline(lastDelay = 18 * (tileCount - 1))
+        val rows = remember(columns) { buildMoreRows(columns) }
+        val gap = 12.dp
+        val hasSwitchRow = rows.lastOrNull()?.any { it is MoreTile.Singularity } == true
+        val rowCount = rows.size
+        val normalHeight = ((maxHeight - gap * (rowCount + 1)) / (if (hasSwitchRow) rowCount.toFloat() + 0.32f else rowCount.toFloat())).coerceIn(92.dp, 126.dp)
+        val switchRowHeight = (normalHeight * 1.32f).coerceIn(120.dp, 150.dp)
         val shape = RoundedCornerShape(25.dp)
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = gap, bottom = gap),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = gap),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            for (row in rows) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    for (action in row) {
-                        Column(
-                            Modifier.weight(1f).heightIn(min = height).fillMaxHeight()
-                                .reveal(delay = action.ordinal * 18, lift = 16.dp, timeline = timeline)
-                                .pressBounce(pressedScale = 0.955f) { onAction(action) }
-                                .background(colors.card, shape)
-                                .padding(inset),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                action.title, fontSize = 17.sp, lineHeight = 22.sp,
-                                fontWeight = FontWeight.SemiBold, color = colors.textPrimary
+            var tileIndex = 0
+            for ((rowIdx, row) in rows.withIndex()) {
+                val height = if (row.any { it is MoreTile.Singularity }) switchRowHeight else normalHeight
+                val inset = (height * 0.16f).coerceIn(12.dp, 19.dp)
+                Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (tile in row) {
+                        val index = tileIndex++
+                        val span = if (tile is MoreTile.Singularity) 2f else 1f
+                        val tileModifier = Modifier.weight(span).fillMaxHeight()
+                            .reveal(delay = index * 18, lift = 16.dp, timeline = timeline)
+                        when (tile) {
+                            is MoreTile.Action -> Column(
+                                tileModifier
+                                    .pressBounce(pressedScale = 0.955f) { onAction(tile.action) }
+                                    .background(colors.card, shape)
+                                    .padding(inset),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    tile.action.title, fontSize = 17.sp, lineHeight = 22.sp,
+                                    fontWeight = FontWeight.SemiBold, color = colors.textPrimary
+                                )
+                                Image(painterResource(tile.action.icon), contentDescription = null, modifier = Modifier.size(32.dp))
+                            }
+                            MoreTile.Singularity -> SingularitySwitchCard(
+                                controller = singularity,
+                                darkTheme = darkTheme,
+                                onDarkChange = onSingularityDarkChange,
+                                modifier = tileModifier
+                                    .background(colors.card, shape)
+                                    .padding(horizontal = 18.dp, vertical = 12.dp)
                             )
-                            Image(painterResource(action.icon), contentDescription = null, modifier = Modifier.size(32.dp))
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 「更多」页占两格的 WebGL 黑洞 × 白洞开关。
+ * 使用与网页端实例相同的着色器和拖拽物理：点击切换，按住黑洞拖动，拖到一半松手引力回弹。
+ */
+@Composable
+private fun SingularitySwitchCard(
+    controller: SingularityController,
+    darkTheme: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalChatColors.current
+    val density = LocalDensity.current
+    val latestOnChange by rememberUpdatedState(onDarkChange)
+    val model = controller.model
+
+    Column(modifier = modifier) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "黑洞 × 白洞",
+                fontSize = 17.sp, lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold, color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (darkTheme) "视界态" else "辐射态",
+                fontSize = 12.5.sp, color = colors.textSecondary
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .onGloballyPositioned { coords ->
+                    val rect = coords.boundsInWindow()
+                    if (rect.width > 1f) {
+                        model.setBurstOrigin(
+                            (rect.left + rect.width * 0.5f) / density.density,
+                            (rect.top + rect.height * 0.5f) / density.density
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            SingularitySwitchCanvas(
+                controller = controller,
+                onDarkChange = { dark -> latestOnChange(dark) },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
