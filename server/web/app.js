@@ -24,7 +24,7 @@ async function api(path, body, method='PUT') {
   const headers = {'X-ChatTPG':'1'};
   if (credential) headers.Authorization = `Bearer ${credential}`;
   if (body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`api/${path}`, {headers, method:body ? method : 'GET', body:JSON.stringify(body)});
+  const response = await fetch(`/api/${path}`, {headers, method:body ? method : 'GET', body:JSON.stringify(body)});
   if (response.status === 401) $('login').showModal();
   if (!response.ok) throw Error((await response.json()).error || `HTTP ${response.status}`);
   return response;
@@ -153,7 +153,7 @@ function addFiles(list) {
       retry.hidden = true;
       status.textContent = '正在上传';
       const xhr = row.xhr = new XMLHttpRequest();
-      xhr.open('POST','api/files');
+      xhr.open('POST','/api/files');
       xhr.responseType = 'json';
       xhr.timeout = 120000;
       xhr.setRequestHeader('X-ChatTPG','1');

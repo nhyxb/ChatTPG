@@ -73,3 +73,36 @@ test('streaming response ends with done and does not create a test conversation'
   assert.match(events[0].delta,/模拟/);
   assert.equal((await (await api('state')).json()).revision,0);
 });
+
+test('web client at root and admin WebUI at /admin are served without a token',async t=>{
+  const folder = mkdtempSync(join(tmpdir(),'chattpg-test-'));
+  const store = new Store(join(folder,'test.db'));
+  const server = makeServer(store,{adminToken:'admin',clientToken:'phone'});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(async () => {
+    await new Promise(resolve=>server.close(resolve));
+    store.db.close();
+    rmSync(folder,{recursive:true,force:true});
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  for (const [route, marker] of [
+    ['/', '/app.js'], ['/app.js', 'launchStream'], ['/sync.js', 'mergeState'], ['/markdown.js', 'renderMarkdown'],
+    ['/style.css', '--user-bubble'], ['/manifest.webmanifest', 'ChatTPG'], ['/icon.svg', '<svg'],
+    ['/admin', '/admin/app.js'], ['/admin/', '/admin/app.js'], ['/admin/app.js', '/api/'], ['/admin/style.css', '--accent']
+  ]) {
+    const res = await fetch(base + route);
+    assert.equal(res.status, 200, route);
+    const body = await res.text();
+    assert.ok(body.includes(marker), `${route} contains ${marker}`);
+    assert.match(res.headers.get('content-security-policy'), /default-src 'self'/);
+  }
+  for (const route of ['/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']) {
+    const res = await fetch(base + route);
+    assert.equal(res.status, 200, route);
+    assert.match(res.headers.get('content-type'), /^image\/png/);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.ok(bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), `${route} PNG header`);
+  }
+  assert.equal((await fetch(base + '/api/state', {headers:{'X-ChatTPG':'1'}})).status, 401);
+});

@@ -9,7 +9,23 @@ import { complete } from './upstream.mjs';
 import { OneBot, OneBotError } from './onebot.mjs';
 
 const MB = 1024 * 1024;
-const assets = new Map([['/', ['index.html','text/html']], ['/app.js',['app.js','text/javascript']], ['/style.css',['style.css','text/css']]]);
+// The chat web client lives at / and the administrator WebUI at /admin.
+const assets = new Map([
+  ['/', ['client/index.html', 'text/html']],
+  ['/app.js', ['client/app.js', 'text/javascript']],
+  ['/markdown.js', ['client/markdown.js', 'text/javascript']],
+  ['/sync.js', ['client/sync.js', 'text/javascript']],
+  ['/style.css', ['client/style.css', 'text/css']],
+  ['/manifest.webmanifest', ['client/manifest.webmanifest', 'application/manifest+json']],
+  ['/icon.svg', ['client/icon.svg', 'image/svg+xml']],
+  ['/icon-192.png', ['client/icon-192.png', 'image/png']],
+  ['/icon-512.png', ['client/icon-512.png', 'image/png']],
+  ['/apple-touch-icon.png', ['client/apple-touch-icon.png', 'image/png']],
+  ['/admin', ['web/index.html', 'text/html']],
+  ['/admin/', ['web/index.html', 'text/html']],
+  ['/admin/app.js', ['web/app.js', 'text/javascript']],
+  ['/admin/style.css', ['web/style.css', 'text/css']]
+]);
 const loopback = ['127.0.0.1','localhost','::1','[::1]'];
 
 async function read(req, limit, binary = false) {
@@ -128,7 +144,7 @@ export function makeServer(store, {clientToken = '', adminToken = '', memoryUser
       }
       if (method === 'GET' && assets.has(path)) {
         const [name,type] = assets.get(path);
-        const page = readFileSync(new URL(`./web/${name}`,import.meta.url));
+        const page = readFileSync(new URL(`./${name}`,import.meta.url));
         res.writeHead(200, {'Content-Type':`${type}; charset=utf-8`});
         return res.end(page);
       }

@@ -4,7 +4,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)](https://developer.android.com/)
 [![Node.js](https://img.shields.io/badge/node.js-%E2%89%A522.13-339933.svg)](https://nodejs.org/)
 
-ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用，沿用 ChatGPT 客户端的对话布局，采用 One UI 风格的控件与动效。手机通过编译时指定的服务端同步数据并接收流式回复。更换上游模型服务时，在 WebUI 中修改配置即可，无须重新编译应用。
+ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用，沿用 ChatGPT 客户端的对话布局，采用 One UI 风格的控件与动效。手机通过编译时指定的服务端同步数据并接收流式回复。服务端同时自带**网页端**：在浏览器打开服务端域名并输入客户端令牌，即可与手机共享同一份会话；更换上游模型服务时，在管理 WebUI（`/admin`）中修改配置即可，无须重新编译应用。
 
 | 首页 | 更多 | 常规设置 |
 | --- | --- | --- |
@@ -23,11 +23,18 @@ ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用�
 - **设置**：深色 / 浅色 / 跟随系统、字号、回车发送、触感反馈、朗读音色与语速、个人资料等，支持关键词搜索。
 - **离线可用**：本机保留完整副本，断网时的修改在恢复连接后自动合并。
 
+### 网页端（浏览器，免安装）
+
+- 直接访问服务端域名（如 `https://chat.example.org`），输入**客户端令牌**即可使用；也可以把令牌放进链接 `https://chat.example.org/?token=<客户端令牌>` 一键登录（打开后令牌只保存在该浏览器的 localStorage 中，并从地址栏移除）。
+- 配色、圆角控件与布局沿用 Android 客户端的 One UI 风格：深色 / 浅色 / 跟随系统、首页波纹问候、胶囊输入栏、全屏渐变侧栏与玻璃边缘；网站图标（favicon / PWA / 苹果触摸图标）使用与安卓 App 一致的启动图标。**桌面宽屏（≥900px）**下为可显示/隐藏的左侧常驻会话侧栏（右上角面板按钮、主区左上角展开按钮或 `Ctrl + B` 切换，选择会被浏览器记住；侧栏内提供「新聊天 / 图像 / 资料空间 / 更多」、最近会话列表与搜索、设置），顶栏与光波背景铺满整个右侧主区，消息流与输入框居中限宽，没有底部导航栏；**窄屏**自动切回与手机端一致的侧栏抽屉 + 底部主页/更多标签栏。
+- 功能对齐手机端：NDJSON 流式回复与「正在思考 / 正在生成图片」动效、Markdown 与代码高亮、表格横滑、复制、重新生成、编辑重发、点赞点踩、朗读、语音输入（浏览器支持时）、停止与断线补收、图片拖放/粘贴上传、全屏图片查看器、文件预览与下载、资料空间与图像浏览、会话搜索/重命名/置顶/分享/删除、导出 Markdown。
+- 与手机实时共用同一份服务端会话：浏览器里的改动（包括主题、字号、回车发送、个性化人设与记忆开关）会在下次同步时出现在手机上，反之亦然；三方合并保证独立追加不丢失、删除优先。
+
 ### 服务端
 
 - **多设备同步**：会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的用量，在连接同一服务端的设备间共享。
 - 支持六种上游，包括模拟回复、WebSocket、Webhook（同步响应或 SSE）、HTTP 长轮询、AstrBot OpenAPI 和 OneBot v11 反向 WebSocket。
-- **WebUI**：切换上游、保存密钥、发送测试消息、查看会话记录。
+- **管理 WebUI（`/admin`）**：使用管理令牌切换上游、保存密钥、发送测试消息、查看会话记录。
 - **轻量依赖**：Node.js 内置 SQLite 存储，附件按 SHA-256 去重，OneBot 使用 `ws`，文档解析使用 `unpdf`、`yauzl` 和 `@xmldom/xmldom`。
 - **令牌鉴权**：客户端令牌与管理令牌分离；仅本机回环访问时可不设令牌。
 
@@ -36,8 +43,9 @@ ChatTPG 是用 Kotlin 和 Jetpack Compose 编写的原生 Android 聊天应用�
 ```mermaid
 flowchart LR
     Phone[Android 客户端] -- "HTTPS：同步、上传附件、流式聊天" --> Server[ChatTPG 服务端<br>Node.js + SQLite]
+    Web[网页端 / 浏览器] -- "HTTPS：客户端令牌" --> Server
     Server -- "按配置的协议转发" --> Upstream[上游模型服务]
-    Admin[浏览器 WebUI] -- "管理令牌" --> Server
+    Admin[管理 WebUI /admin] -- "管理令牌" --> Server
 ```
 
 客户端只认识一个服务端地址。所有上游协议、地址和密钥都保存在服务端，手机上只有客户端令牌。
@@ -48,7 +56,7 @@ flowchart LR
 | `app/src/main/java/com/chatgpt/chattpg/data/` | 数据模型、本地存储、服务端同步与三方合并 |
 | `app/src/main/java/com/chatgpt/chattpg/transport/` | 服务端传输与本地模拟传输 |
 | `app/src/main/java/com/chatgpt/chattpg/ui/` | `chat`（会话）、`drawer`（侧栏）、`more`（更多）、`settings`（设置）、`components`（控件、Markdown、附件）、`navigation`（导航）、`theme`（配色与动效） |
-| `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）、`web/`（WebUI）和 `astrbot-bridge/`（AstrBot 生图桥接插件） |
+| `server/` | Node.js 服务端，包含 `main.mjs`（接口）、`store.mjs`（SQLite）、`upstream.mjs`（上游适配）、`onebot.mjs`（OneBot 私聊）、`client/`（网页端，托管于 `/`）、`web/`（管理 WebUI，托管于 `/admin`）和 `astrbot-bridge/`（AstrBot 生图桥接插件） |
 | `server/PROTOCOLS.md` | 六种上游的请求与响应约定 |
 | `docs/screenshots/` | README 截图 |
 
@@ -77,7 +85,7 @@ adb reverse tcp:8787 tcp:8787
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-在电脑浏览器打开 [ChatTPG WebUI](http://127.0.0.1:8787/)，先用默认的模拟回复检查链路。Windows 下请使用 `npm.cmd` 和 `gradlew.bat`。断开 USB 后反向映射失效，重新连接需再执行一次 `adb reverse`。
+在电脑浏览器打开 [ChatTPG 网页端](http://127.0.0.1:8787/) 即可直接聊天（本机回环无需令牌）；上游接入与会话记录在 [管理 WebUI](http://127.0.0.1:8787/admin)。先用默认的模拟回复检查链路。Windows 下请使用 `npm.cmd` 和 `gradlew.bat`。断开 USB 后反向映射失效，重新连接需再执行一次 `adb reverse`。
 
 ### 方式二：部署到自己的服务器
 
@@ -88,7 +96,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `HOST`、`PORT` | 默认 `127.0.0.1`、`8787`。非回环地址强制要求两种不同的令牌。 |
 | `CHATTPG_DATA` | 默认 `server/data`。SQLite 数据库、会话、附件和上游密钥都在这里，请限制文件权限。 |
 | `CHATTPG_CLIENT_TOKEN` | 客户端令牌，服务端与构建环境必须一致。可读取、修改和删除整个共享空间的数据，并发起聊天请求。 |
-| `CHATTPG_ADMIN_TOKEN` | 管理令牌，仅服务端和管理员使用。在 WebUI 的「管理令牌」输入，页面刷新后需重输。 |
+| `CHATTPG_ADMIN_TOKEN` | 管理令牌，仅服务端和管理员使用。在管理 WebUI（`/admin`）的「管理令牌」输入，页面刷新后需重输。 |
 
 ```bash
 export HOST=127.0.0.1 PORT=8787
@@ -124,7 +132,9 @@ adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 
 ### 接入真实上游
 
-在 WebUI 点击「管理令牌」输入管理令牌，进入「上游接入」，选择协议，填写可信的完整接口地址、可选的模型标识和密钥，保存后发送测试消息。测试消息不会写入聊天历史。切换地址或协议时要重新填写密钥，服务端只保留一套生效的上游配置。
+在管理 WebUI（`/admin`，也可从网页端「设置 → 管理后台」打开）点击「管理令牌」输入管理令牌，进入「上游接入」，选择协议，填写可信的完整接口地址、可选的模型标识和密钥，保存后发送测试消息。测试消息不会写入聊天历史。切换地址或协议时要重新填写密钥，服务端只保留一套生效的上游配置。
+
+部署到公网后，手机浏览器或电脑浏览器访问 `https://chat.example.org`，输入客户端令牌即可使用网页端；打开 `https://chat.example.org/?token=<客户端令牌>` 可跳过输入。客户端令牌可读写整个共享空间，请只在自己的设备上保存。
 
 **AstrBot OpenAPI** 使用 `/api/v1/chat`，例如 `http://127.0.0.1:6185/api/v1/chat`。在 AstrBot 的「设置 → OpenAPI」创建仅带 `chat` 权限的 API Key，输入原始密钥和对应提供商支持的模型 ID。
 
@@ -155,14 +165,15 @@ adb install -r app/build/outputs/apk/optimized/app-optimized.apk
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/`、`/app.js`、`/style.css` | 无 | WebUI 静态页面 |
+| GET | `/`、`/app.js`、`/style.css`、`/markdown.js`、`/sync.js`、`/manifest.webmanifest`、`/icon.svg`、`/icon-192.png`、`/icon-512.png`、`/apple-touch-icon.png` | 无 | 网页端静态页面与图标（聊天界面，令牌在页面内输入） |
+| GET | `/admin`、`/admin/app.js`、`/admin/style.css` | 无 | 管理 WebUI 静态页面（上游接入与会话记录） |
 | GET / PUT | `/api/config` | 管理 | 读取上游配置（不返回密钥）或保存 |
 | GET | `/api/state?since=版本号` | 客户端或管理 | 返回整份 JSON 快照；版本未变时返回 204 |
 | PUT | `/api/state` | 客户端或管理 | 条件写入整份快照，版本过期返回 409 |
 | POST | `/api/chat` | 客户端或管理 | 以 NDJSON 流返回回复 |
 | GET | `/api/chat/result?conversation_id=…&message_id=…` | 客户端或管理 | 202 等待中，200 返回完整文字、附件与可选错误，404 无可恢复结果 |
 | POST | `/api/chat/cancel` | 客户端或管理 | 按 JSON 中的 `conversation_id` 和 `message_id` 停止等待并清理暂存结果 |
-| POST | `/api/files` | 客户端或管理 | WebUI 上传原始字节，由服务端计算摘要并返回 `uri` |
+| POST | `/api/files` | 客户端或管理 | 上传原始字节（网页端附件与管理 WebUI 测试区），由服务端计算摘要并返回 `uri` |
 | HEAD / GET / PUT | `/api/files/<SHA-256>` | 客户端或管理 | 按 SHA-256 去重存储的附件 |
 
 聊天接口每行输出 `{"delta":"文本"}`，以 `{"done":true}` 或 `{"error":"说明"}` 结束：
@@ -210,9 +221,9 @@ WantedBy=multi-user.target
 ## 数据与同步
 
 - 所有连接同一服务端的设备共享会话、附件、置顶、反馈、个人偏好、语音设置、模型选择和按设备统计的每日用量。没有多用户隔离。初次启动会合并旧版已有会话，新安装不会自动填入示例数据。手机保留离线副本。草稿、尚未发送的文件、设备临时缓存与未完成的生成状态留在本机。
-- Android 发送时带 `resumable: true`。断线后服务端继续接收，结果暂存于 SQLite，24 小时内可查，消息同步成功或主动停止后清除。App 回前台、重启或连接中断后按原消息 ID 补取，不重复提交问题。旧客户端与 WebUI 沿用断线取消。升级时先更新服务端，再安装新版 App。
+- Android 与网页端发送时都带 `resumable: true`。断线后服务端继续接收，结果暂存于 SQLite，24 小时内可查，消息同步成功或主动停止后清除。App 回前台、重启或连接中断后按原消息 ID 补取，不重复提交问题。管理 WebUI 的测试区沿用断线取消。升级时先更新服务端，再安装新版 App。
 - 客户端在启动、回到前台、修改和回复结束时同步。聊天视图模型存活时约每 10 秒检查一次版本，失败约 5 秒后重试。进程退出后下次启动继续。断网时本地修改会保留，失败的对话请求需手动重试，以免重复调用上游。
-- `GET /api/state?since=版本号` 在没有变化时返回 204。变更使用整份 JSON 快照和条件写入，版本过期返回 409。客户端按上次同步副本、当前副本、服务端副本合并。会话与消息按 ID 合并，同一记录的删除优先，独立追加会保留。同一设置同时修改时本次提交的本机改动优先。WebUI 发生冲突时刷新记录后重试。
+- `GET /api/state?since=版本号` 在没有变化时返回 204。变更使用整份 JSON 快照和条件写入，版本过期返回 409。客户端按上次同步副本、当前副本、服务端副本合并。会话与消息按 ID 合并，同一记录的删除优先，独立追加会保留。同一设置同时修改时本次提交的本机改动优先。管理 WebUI 修改会话记录发生冲突时会刷新记录后重试。
 - 单个文件和整份会话 JSON 各限 64 MiB。附件按 SHA-256 去重，经 `/api/files/摘要` 独立上传和下载。超过限制或本地已丢失且无备份的附件只记录元数据。删除会话会同步到其他客户端，服务端移除不再引用的原件。本机文件和已有备份不会被远程擦除。
 - SQLite 默认路径为 `server/data/chattpg.sqlite`。备份时停止服务后复制整个数据目录，或用 SQLite 在线备份工具。运行期间只复制主文件可能漏掉 WAL 数据。建议定期备份，尤其在批量删除、切换部署或升级前。
 
