@@ -318,7 +318,8 @@ function wireSnapshot() {
       id: c.id, title: c.title, updatedAt: c.updatedAt, pinned: !!c.pinned, archived: !!c.archived,
       messages: c.messages.filter(m => !isAwaiting(m)).map(wireMessage)
     })),
-    settings: S.settings,
+    // 主题是每台设备的本地偏好：同步载荷固定用 DARK 占位，避免手机与网页端互相覆盖主题。
+    settings: { ...S.settings, themeMode: 'DARK' },
     usage: { ...S.usage }
   };
 }
@@ -352,8 +353,9 @@ async function syncNow() {
         // 服务端版本回退意味着数据库被重建或恢复过：服务端数据为准，同时保留本机尚未上传成功的全新会话。
         const keptNew = snapshot.conversations.filter(c =>
           !before.conversations.some(bc => bc.id === c.id) && !remote.conversations.some(rc => rc.id === c.id));
+        const localTheme = S.settings?.themeMode || 'DARK';
         S.conversations = [...keptNew, ...remote.conversations].sort((a, b) => b.updatedAt - a.updatedAt);
-        S.settings = remote.settings || S.settings;
+        S.settings = { ...(remote.settings || S.settings), themeMode: localTheme };
         S.usage = remote.usage;
         S.revision = remote.revision;
         S.base = remote;
@@ -425,8 +427,9 @@ async function syncNow() {
           }
         }
       }
+      const localTheme = S.settings?.themeMode || 'DARK';
       S.conversations = rebased.conversations;
-      S.settings = rebased.settings || S.settings;
+      S.settings = { ...(rebased.settings || S.settings), themeMode: localTheme };
       S.usage = rebased.usage;
       S.revision = wire.revision;
       S.base = wire;
@@ -1312,11 +1315,13 @@ function setSection(id, label, children) {
 }
 
 function updateSettings(patch, live = false) {
+  const onlyTheme = Object.keys(patch).length === 1 && 'themeMode' in patch;
   S.settings = { ...S.settings, ...patch };
   if (patch.persona) S.settings.persona = { ...(S.settings.persona || {}), ...patch.persona };
   applyTheme();
   saveLocal();
-  scheduleSync(live ? 700 : 120);
+  // 主题是本设备本地偏好，只改主题时不需要向服务端同步。
+  if (!onlyTheme) scheduleSync(live ? 700 : 120);
 }
 
 function buildPersonaSection(p) {
@@ -1362,7 +1367,7 @@ function renderSettings() {
   const tokenMasked = S.token ? S.token.slice(0, 4) + '••••' + S.token.slice(-3) : '未设置';
   const inner = h('div', { class: 'settings-inner' },
     setSection(null, '外观与显示', [
-      setRowFull('主题', '与首页及顶栏的黑洞 × 白洞开关实时联动', segmented('themeMode', [['DARK', '深色'], ['LIGHT', '浅色'], ['SYSTEM', '跟随系统']], s.themeMode, 'wide')),
+      setRowFull('主题', '与首页及顶栏的黑洞 × 白洞开关实时联动，仅本设备生效', segmented('themeMode', [['DARK', '深色'], ['LIGHT', '浅色'], ['SYSTEM', '跟随系统']], s.themeMode, 'wide')),
       setRow('字体大小', '调整聊天内容与输入文字的大小', h('div', { class: 'set-control' }, slider, fontValue)),
       setRow('显示思考过程', '在支持推理的回答中展示思考摘要', switchControl(s.showReasoning !== false, v => updateSettings({ showReasoning: v })))
     ]),

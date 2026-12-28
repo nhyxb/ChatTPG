@@ -17,6 +17,7 @@ import com.chatgpt.chattpg.data.model.ChatMessage
 import com.chatgpt.chattpg.data.model.Conversation
 import com.chatgpt.chattpg.data.model.MessageRole
 import com.chatgpt.chattpg.data.model.MessageStatus
+import com.chatgpt.chattpg.data.model.ThemeMode
 import com.chatgpt.chattpg.data.ServerSync
 import com.chatgpt.chattpg.data.SyncState
 import com.chatgpt.chattpg.data.mergeState
@@ -242,15 +243,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun synchronize(): TransportStatus {
         val start = _uiState.value
         val key = "${settingsStore.today()}:${settingsStore.deviceId}"
+        // 主题是每台设备的本地偏好：同步载荷中固定用 DARK 占位，回传时始终保留本机当前主题，
+        // 避免手机与网页端互相覆盖主题。
         val snapshot = SyncState(conversations = start.conversations.map { c ->
             c.copy(messages = c.messages.filter { it.status != MessageStatus.STREAMING && it.status != MessageStatus.THINKING })
-        }, settings = start.settings, usage = mapOf(key to settingsStore.todayUsageCount()))
+        }, settings = start.settings.copy(themeMode = ThemeMode.DARK), usage = mapOf(key to settingsStore.todayUsageCount()))
         val result = sync.exchange(snapshot)
         syncedUsage = result.local.usage
         // Rebase changes made while the network was busy, including live reply placeholders.
         _uiState.update { current ->
+            val localTheme = current.settings.themeMode
             val merged = mergeState(snapshot, snapshot.copy(conversations = current.conversations, settings = current.settings), result.local)
-            current.copy(conversations = merged.conversations, settings = merged.settings ?: current.settings,
+            val mergedSettings = (merged.settings ?: current.settings).copy(themeMode = localTheme)
+            current.copy(conversations = merged.conversations, settings = mergedSettings,
                 activeConversationId = current.activeConversationId?.takeIf { id -> merged.conversations.any { it.id == id } },
                 usageCountToday = totalUsage())
         }
@@ -280,9 +285,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSettings(newSettings: AppSettings) {
+        val previous = _uiState.value.settings
         settingsStore.save(newSettings)
         _uiState.update { it.copy(settings = newSettings) }
-        syncRequests.trySend(Unit)
+        // 只改主题时仅保存在本机，不触发服务端同步。
+        if (newSettings.copy(themeMode = ThemeMode.DARK) != previous.copy(themeMode = ThemeMode.DARK)) {
+            syncRequests.trySend(Unit)
+        }
     }
 
     fun selectConversation(id: String?) {
